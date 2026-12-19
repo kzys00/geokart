@@ -1,0 +1,1327 @@
+/**
+ * Pure Web Audio API Multi-Track Fusion BGM & SFX Engine (Zero External Audio URLs!)
+ *
+ * Upgrade Highlights:
+ * - Full 32-bar song structures: Aメロ (8) -> Bメロ (8) -> サビ/Main Theme (8) -> ブリッジ (8)
+ * - 6 simultaneous tracks: Lead Melody, Harmony/Counter-Melody, Bassline,
+ *   Chord Arpeggio / Comping, Regional Flavor Pad/Strings/Brass, and Full Drum Kit
+ *   (Kick, Snare, Closed/Open Hi-Hat, Crash Cymbal on section transitions!)
+ * - Distinct musical compositions for:
+ *   - Title Screen (Heroic World Tour Fusion)
+ *   - World Select / Garage (Smooth City-Pop Electric Piano Lounge)
+ *   - Race BGM tailored by world region:
+ *       asia_me        -> Pentatonic Electro-Fusion (plucked synth + driving bass)
+ *       europe         -> Grand Prix Strings & Harpsichord Fusion
+ *       americas       -> Brass & Funk-Bass Highway Groove
+ *       oceania_africa -> Sunlit World-Beat Marimba Fusion
+ *   - Final Lap (Fanfare + 1.2x tempo + +1 semitone key-up + double-time energy!)
+ *   - Star Invincible override
+ *   - Results Podium Fanfare & March
+ * - Continuous RPM-linked engine, drift tire screech, and crisp one-shot SFX.
+ */
+
+import type { WorldRegion } from './types';
+
+export type BgmMode = 'none' | 'title' | 'garage' | 'race' | 'race_final' | 'star' | 'results';
+
+interface SectionChart {
+  chords: number[][]; // 8 bars of MIDI chord notes
+  bassPattern: number[]; // 8 steps per bar relative offsets or scale degrees
+  lead: number[]; // 64 eighth-note steps (8 bars x 8 steps), 0 = rest, -1 = tie
+  counter: number[]; // 64 eighth-note steps
+  kick: number[]; // 8 steps per bar (1 = hit)
+  snare: number[]; // 8 steps per bar (1 = hit)
+  hat: number[]; // 8 steps per bar (1 = closed, 2 = open)
+}
+
+interface SongArrangement {
+  bpm: number;
+  baseKeyMidi: number; // root offset reference
+  leadWave: OscillatorType;
+  counterWave: OscillatorType;
+  bassWave: OscillatorType;
+  arpWave: OscillatorType;
+  flavorMode: 'fusion' | 'citypop' | 'asia' | 'europe' | 'americas' | 'oceania' | 'star' | 'results';
+  sections: [SectionChart, SectionChart, SectionChart, SectionChart]; // A, B, Chorus, Bridge (32 bars total!)
+}
+
+/** Build a dense 64-step melody from bar motifs for zero monotony */
+function expandBars(bars: number[][]): number[] {
+  const out: number[] = [];
+  for (const bar of bars) {
+    for (let i = 0; i < 8; i++) out.push(bar[i] ?? 0);
+  }
+  return out;
+}
+
+const TITLE_SONG: SongArrangement = {
+  bpm: 120,
+  baseKeyMidi: 62, // D Major
+  leadWave: 'sawtooth',
+  counterWave: 'triangle',
+  bassWave: 'sawtooth',
+  arpWave: 'triangle',
+  flavorMode: 'fusion',
+  sections: [
+    // Aメロ (8 bars)
+    {
+      chords: [
+        [50, 54, 57, 61], [50, 54, 57, 61], [47, 50, 54, 57], [47, 50, 54, 57],
+        [43, 47, 50, 54], [43, 47, 50, 54], [45, 49, 52, 55], [45, 49, 52, 57],
+      ],
+      bassPattern: [0, 0, 12, 0, 7, 0, 10, 0],
+      lead: expandBars([
+        [62, 0, 66, 69, 73, 0, 74, 0],
+        [73, 0, 69, 0, 66, 64, 62, 0],
+        [66, 0, 69, 71, 74, 0, 73, 0],
+        [71, 0, 69, 0, 66, 0, 0, 0],
+        [67, 0, 71, 74, 78, 0, 76, 0],
+        [74, 0, 71, 0, 67, 0, 66, 0],
+        [69, 0, 73, 76, 79, 0, 78, 0],
+        [76, 74, 73, 0, 69, 0, 64, 0],
+      ]),
+      counter: expandBars([
+        [57, 0, 0, 61, 62, 0, 66, 0],
+        [61, 0, 57, 0, 54, 0, 0, 0],
+        [59, 0, 0, 62, 66, 0, 64, 0],
+        [62, 0, 59, 0, 54, 0, 0, 0],
+        [59, 0, 62, 67, 69, 0, 67, 0],
+        [67, 0, 62, 0, 59, 0, 0, 0],
+        [61, 0, 64, 69, 71, 0, 69, 0],
+        [69, 67, 64, 0, 61, 0, 0, 0],
+      ]),
+      kick: [1, 0, 0, 0, 1, 0, 1, 0],
+      snare: [0, 0, 1, 0, 0, 0, 1, 0],
+      hat: [1, 1, 1, 1, 1, 1, 2, 1],
+    },
+    // Bメロ (8 bars)
+    {
+      chords: [
+        [47, 50, 54, 57], [49, 52, 55, 59], [50, 54, 57, 62], [52, 55, 59, 62],
+        [43, 47, 50, 54], [42, 45, 49, 52], [47, 50, 54, 59], [45, 49, 52, 55],
+      ],
+      bassPattern: [0, 0, 0, 7, 12, 0, 7, 5],
+      lead: expandBars([
+        [71, 74, 78, 0, 76, 74, 71, 0],
+        [73, 76, 79, 0, 78, 76, 73, 0],
+        [74, 78, 81, 0, 79, 78, 74, 0],
+        [76, 0, 79, 0, 81, 0, 79, 0],
+        [78, 0, 76, 74, 71, 0, 74, 0],
+        [73, 0, 71, 69, 66, 0, 69, 0],
+        [71, 73, 74, 76, 78, 0, 74, 0],
+        [76, 0, 73, 0, 76, 79, 81, 0],
+      ]),
+      counter: expandBars([
+        [62, 0, 66, 0, 69, 0, 66, 0],
+        [64, 0, 67, 0, 71, 0, 67, 0],
+        [66, 0, 69, 0, 74, 0, 69, 0],
+        [67, 0, 71, 0, 74, 0, 71, 0],
+        [67, 0, 62, 0, 59, 0, 62, 0],
+        [64, 0, 61, 0, 57, 0, 61, 0],
+        [66, 0, 69, 0, 71, 0, 69, 0],
+        [69, 0, 64, 0, 69, 73, 76, 0],
+      ]),
+      kick: [1, 0, 1, 0, 1, 0, 0, 1],
+      snare: [0, 0, 1, 0, 0, 0, 1, 0],
+      hat: [1, 2, 1, 1, 1, 2, 1, 1],
+    },
+    // サビ / メインテーマ (8 bars)
+    {
+      chords: [
+        [50, 54, 57, 62], [45, 49, 52, 57], [47, 50, 54, 59], [42, 45, 49, 54],
+        [43, 47, 50, 55], [50, 54, 57, 62], [43, 47, 50, 54], [45, 49, 52, 57],
+      ],
+      bassPattern: [0, 12, 0, 7, 0, 12, 10, 7],
+      lead: expandBars([
+        [74, 0, 78, 81, 86, 0, 81, 78],
+        [76, 0, 73, 76, 81, 0, 79, 76],
+        [78, 0, 74, 71, 74, 0, 78, 81],
+        [73, 0, 69, 0, 73, 76, 78, 0],
+        [79, 0, 76, 74, 71, 0, 74, 79],
+        [81, 0, 78, 74, 78, 0, 81, 83],
+        [86, 0, 83, 81, 79, 0, 78, 74],
+        [76, 78, 81, 0, 85, 0, 81, 0],
+      ]),
+      counter: expandBars([
+        [69, 0, 74, 78, 81, 0, 74, 0],
+        [73, 0, 69, 73, 76, 0, 73, 0],
+        [74, 0, 71, 66, 71, 0, 74, 0],
+        [69, 0, 66, 0, 69, 73, 74, 0],
+        [74, 0, 71, 67, 67, 0, 71, 74],
+        [78, 0, 74, 69, 74, 0, 78, 0],
+        [79, 0, 76, 74, 74, 0, 71, 69],
+        [73, 74, 76, 0, 79, 0, 76, 0],
+      ]),
+      kick: [1, 0, 1, 0, 1, 0, 1, 0],
+      snare: [0, 0, 1, 0, 0, 0, 1, 1],
+      hat: [2, 1, 1, 1, 2, 1, 1, 2],
+    },
+    // ブリッジ (8 bars)
+    {
+      chords: [
+        [43, 47, 50, 54], [45, 49, 52, 55], [47, 50, 54, 57], [47, 50, 54, 57],
+        [43, 47, 50, 54], [42, 45, 49, 52], [45, 49, 52, 55], [45, 49, 52, 57],
+      ],
+      bassPattern: [0, 0, 7, 0, 12, 0, 10, 7],
+      lead: expandBars([
+        [71, 0, 74, 0, 79, 0, 78, 0],
+        [76, 0, 73, 0, 69, 0, 73, 0],
+        [74, 0, 78, 0, 81, 0, 78, 0],
+        [76, 74, 71, 0, 74, 0, 0, 0],
+        [79, 0, 83, 0, 81, 0, 78, 0],
+        [76, 0, 73, 0, 74, 0, 76, 0],
+        [78, 0, 76, 74, 73, 0, 74, 76],
+        [79, 0, 81, 0, 85, 0, 86, 0],
+      ]),
+      counter: expandBars([
+        [67, 0, 0, 71, 74, 0, 71, 0],
+        [69, 0, 0, 64, 61, 0, 64, 0],
+        [66, 0, 71, 0, 74, 0, 71, 0],
+        [69, 0, 66, 0, 66, 0, 0, 0],
+        [71, 0, 74, 0, 74, 0, 71, 0],
+        [69, 0, 66, 0, 69, 0, 71, 0],
+        [73, 0, 71, 69, 69, 0, 71, 73],
+        [74, 0, 76, 0, 79, 0, 81, 0],
+      ]),
+      kick: [1, 0, 0, 1, 1, 0, 0, 0],
+      snare: [0, 0, 1, 0, 0, 0, 1, 0],
+      hat: [1, 1, 2, 1, 1, 1, 2, 1],
+    },
+  ],
+};
+
+const GARAGE_SONG: SongArrangement = {
+  bpm: 104,
+  baseKeyMidi: 65, // F Major City-Pop Electric Piano Lounge
+  leadWave: 'triangle',
+  counterWave: 'sine',
+  bassWave: 'triangle',
+  arpWave: 'sine',
+  flavorMode: 'citypop',
+  sections: [
+    {
+      chords: [
+        [53, 57, 60, 64], [52, 55, 59, 62], [50, 53, 57, 60], [48, 52, 55, 59],
+        [58, 62, 65, 69], [57, 60, 64, 67], [55, 58, 62, 65], [48, 52, 55, 58],
+      ],
+      bassPattern: [0, 0, 7, 10, 12, 0, 7, 0],
+      lead: expandBars([
+        [72, 0, 76, 0, 77, 0, 76, 72],
+        [74, 0, 71, 0, 67, 0, 0, 0],
+        [69, 0, 72, 0, 76, 0, 74, 72],
+        [71, 0, 67, 0, 64, 0, 0, 0],
+        [74, 0, 77, 81, 79, 0, 77, 0],
+        [76, 0, 72, 0, 69, 0, 72, 0],
+        [74, 0, 70, 0, 69, 0, 67, 0],
+        [70, 0, 72, 0, 76, 0, 74, 0],
+      ]),
+      counter: expandBars([
+        [64, 0, 69, 0, 72, 0, 69, 0],
+        [62, 0, 67, 0, 64, 0, 0, 0],
+        [60, 0, 65, 0, 69, 0, 65, 0],
+        [62, 0, 60, 0, 59, 0, 0, 0],
+        [65, 0, 69, 72, 70, 0, 69, 0],
+        [67, 0, 64, 0, 60, 0, 64, 0],
+        [65, 0, 62, 0, 60, 0, 58, 0],
+        [64, 0, 67, 0, 70, 0, 67, 0],
+      ]),
+      kick: [1, 0, 0, 1, 0, 0, 1, 0],
+      snare: [0, 0, 1, 0, 0, 0, 1, 0],
+      hat: [1, 0, 1, 1, 1, 0, 2, 1],
+    },
+    {
+      chords: [
+        [50, 53, 57, 60], [55, 58, 62, 65], [48, 52, 55, 58], [53, 57, 60, 64],
+        [50, 53, 57, 60], [55, 58, 62, 65], [48, 52, 55, 59], [48, 52, 55, 58],
+      ],
+      bassPattern: [0, 0, 12, 0, 7, 0, 10, 7],
+      lead: expandBars([
+        [77, 0, 76, 74, 72, 0, 74, 0],
+        [74, 0, 72, 70, 69, 0, 72, 0],
+        [72, 0, 70, 67, 64, 0, 67, 0],
+        [69, 0, 72, 0, 76, 0, 77, 0],
+        [79, 0, 77, 74, 72, 0, 74, 77],
+        [74, 0, 77, 0, 81, 0, 79, 0],
+        [76, 0, 74, 0, 72, 0, 71, 0],
+        [72, 74, 76, 0, 79, 0, 76, 0],
+      ]),
+      counter: expandBars([
+        [65, 0, 0, 69, 65, 0, 0, 0],
+        [62, 0, 0, 65, 62, 0, 0, 0],
+        [60, 0, 0, 64, 60, 0, 0, 0],
+        [64, 0, 69, 0, 72, 0, 72, 0],
+        [69, 0, 0, 69, 65, 0, 0, 69],
+        [65, 0, 69, 0, 72, 0, 70, 0],
+        [67, 0, 65, 0, 64, 0, 62, 0],
+        [64, 67, 70, 0, 72, 0, 70, 0],
+      ]),
+      kick: [1, 0, 0, 1, 1, 0, 0, 0],
+      snare: [0, 0, 1, 0, 0, 0, 1, 0],
+      hat: [1, 1, 1, 0, 1, 1, 2, 0],
+    },
+    {
+      chords: [
+        [53, 57, 60, 64], [58, 62, 65, 69], [52, 55, 59, 62], [57, 60, 64, 67],
+        [50, 53, 57, 60], [55, 58, 62, 65], [48, 52, 55, 58], [53, 57, 60, 64],
+      ],
+      bassPattern: [0, 7, 12, 0, 0, 7, 10, 7],
+      lead: expandBars([
+        [81, 0, 79, 77, 76, 0, 72, 76],
+        [77, 0, 81, 84, 82, 0, 81, 0],
+        [79, 0, 76, 74, 71, 0, 74, 79],
+        [76, 0, 72, 0, 76, 79, 81, 0],
+        [77, 0, 74, 72, 69, 0, 72, 77],
+        [74, 0, 77, 81, 79, 0, 74, 0],
+        [76, 0, 72, 70, 67, 0, 70, 74],
+        [77, 0, 0, 76, 72, 0, 69, 0],
+      ]),
+      counter: expandBars([
+        [72, 0, 70, 69, 67, 0, 64, 67],
+        [69, 0, 72, 77, 74, 0, 72, 0],
+        [71, 0, 67, 65, 62, 0, 65, 71],
+        [67, 0, 64, 0, 67, 70, 72, 0],
+        [69, 0, 65, 64, 60, 0, 64, 69],
+        [65, 0, 69, 72, 70, 0, 65, 0],
+        [67, 0, 64, 62, 60, 0, 62, 65],
+        [69, 0, 0, 67, 64, 0, 60, 0],
+      ]),
+      kick: [1, 0, 1, 0, 1, 0, 0, 1],
+      snare: [0, 0, 1, 0, 0, 0, 1, 0],
+      hat: [1, 1, 2, 1, 1, 1, 2, 1],
+    },
+    {
+      chords: [
+        [58, 62, 65, 69], [53, 57, 60, 64], [55, 58, 62, 65], [48, 52, 55, 58],
+        [57, 60, 64, 67], [50, 53, 57, 60], [55, 58, 62, 65], [48, 52, 55, 58],
+      ],
+      bassPattern: [0, 0, 7, 0, 12, 0, 7, 0],
+      lead: expandBars([
+        [74, 0, 77, 0, 81, 0, 77, 0],
+        [76, 0, 72, 0, 69, 0, 72, 0],
+        [74, 0, 70, 0, 74, 0, 77, 0],
+        [76, 0, 79, 0, 76, 74, 72, 0],
+        [72, 0, 76, 0, 79, 0, 76, 0],
+        [77, 0, 74, 0, 69, 0, 74, 0],
+        [74, 0, 77, 0, 81, 0, 82, 0],
+        [81, 0, 79, 0, 76, 0, 72, 0],
+      ]),
+      counter: expandBars([
+        [65, 0, 69, 0, 72, 0, 69, 0],
+        [64, 0, 60, 0, 57, 0, 60, 0],
+        [62, 0, 58, 0, 62, 0, 65, 0],
+        [64, 0, 67, 0, 64, 62, 60, 0],
+        [64, 0, 67, 0, 72, 0, 67, 0],
+        [69, 0, 65, 0, 60, 0, 65, 0],
+        [65, 0, 69, 0, 72, 0, 74, 0],
+        [72, 0, 70, 0, 67, 0, 64, 0],
+      ]),
+      kick: [1, 0, 0, 0, 1, 0, 1, 0],
+      snare: [0, 0, 1, 0, 0, 0, 1, 0],
+      hat: [1, 0, 1, 1, 1, 0, 2, 1],
+    },
+  ],
+};
+
+/** 4 Regional Race Songs — 32 bars each (A -> B -> Chorus -> Bridge)! */
+const RACE_ASIA_SONG: SongArrangement = {
+  bpm: 136,
+  baseKeyMidi: 64, // E minor pentatonic electro-fusion (Tokyo, Kyoto, Seoul, Taipei, Singapore, Dubai)
+  leadWave: 'sawtooth',
+  counterWave: 'triangle',
+  bassWave: 'sawtooth',
+  arpWave: 'square',
+  flavorMode: 'asia',
+  sections: [
+    // A: Driving pentatonic groove
+    {
+      chords: [
+        [52, 55, 59, 62], [50, 55, 57, 62], [48, 52, 55, 59], [47, 50, 54, 59],
+        [52, 55, 59, 62], [50, 55, 57, 62], [45, 50, 52, 57], [47, 50, 54, 59],
+      ],
+      bassPattern: [0, 12, 0, 7, 10, 0, 7, 12],
+      lead: expandBars([
+        [76, 0, 79, 76, 74, 0, 71, 0],
+        [74, 0, 71, 69, 67, 0, 69, 71],
+        [72, 0, 76, 79, 81, 0, 79, 76],
+        [74, 0, 71, 0, 74, 76, 79, 0],
+        [76, 0, 81, 79, 76, 0, 74, 71],
+        [74, 76, 79, 0, 74, 0, 71, 0],
+        [69, 0, 71, 74, 76, 0, 79, 0],
+        [74, 0, 76, 74, 71, 0, 67, 0],
+      ]),
+      counter: expandBars([
+        [67, 0, 71, 67, 64, 0, 62, 0],
+        [62, 0, 67, 64, 62, 0, 64, 67],
+        [64, 0, 67, 71, 72, 0, 71, 67],
+        [66, 0, 62, 0, 66, 67, 71, 0],
+        [67, 0, 72, 71, 67, 0, 64, 62],
+        [66, 67, 71, 0, 66, 0, 62, 0],
+        [64, 0, 67, 69, 71, 0, 74, 0],
+        [66, 0, 67, 66, 62, 0, 59, 0],
+      ]),
+      kick: [1, 0, 1, 0, 1, 0, 1, 0],
+      snare: [0, 0, 1, 0, 0, 0, 1, 1],
+      hat: [1, 1, 2, 1, 1, 1, 2, 1],
+    },
+    // B: Rising tension pre-chorus
+    {
+      chords: [
+        [48, 52, 55, 59], [50, 54, 57, 62], [52, 55, 59, 64], [52, 55, 59, 64],
+        [48, 52, 55, 59], [50, 54, 57, 62], [47, 51, 54, 59], [47, 51, 54, 59],
+      ],
+      bassPattern: [0, 0, 7, 12, 0, 0, 10, 7],
+      lead: expandBars([
+        [79, 0, 76, 74, 72, 0, 74, 76],
+        [78, 0, 74, 71, 69, 0, 74, 78],
+        [79, 0, 81, 0, 83, 0, 81, 79],
+        [76, 0, 79, 83, 86, 0, 83, 0],
+        [84, 0, 83, 81, 79, 0, 76, 79],
+        [81, 0, 78, 74, 78, 0, 81, 83],
+        [83, 0, 79, 78, 75, 0, 78, 81],
+        [83, 0, 86, 0, 88, 0, 83, 0],
+      ]),
+      counter: expandBars([
+        [72, 0, 69, 67, 64, 0, 67, 69],
+        [71, 0, 67, 64, 62, 0, 67, 71],
+        [71, 0, 74, 0, 76, 0, 74, 71],
+        [67, 0, 71, 76, 79, 0, 76, 0],
+        [76, 0, 74, 72, 71, 0, 67, 71],
+        [74, 0, 71, 66, 71, 0, 74, 76],
+        [75, 0, 71, 70, 66, 0, 70, 75],
+        [75, 0, 79, 0, 81, 0, 75, 0],
+      ]),
+      kick: [1, 0, 0, 1, 1, 0, 1, 1],
+      snare: [0, 0, 1, 0, 0, 1, 1, 0],
+      hat: [2, 1, 1, 2, 1, 1, 2, 2],
+    },
+    // Chorus: Soaring neon highway theme!
+    {
+      chords: [
+        [52, 55, 59, 64], [55, 59, 62, 67], [50, 54, 57, 62], [48, 52, 55, 60],
+        [52, 55, 59, 64], [55, 59, 62, 67], [45, 48, 52, 57], [47, 51, 54, 59],
+      ],
+      bassPattern: [0, 12, 7, 12, 0, 12, 10, 7],
+      lead: expandBars([
+        [88, 0, 86, 83, 79, 0, 83, 86],
+        [86, 0, 83, 79, 76, 0, 79, 83],
+        [81, 0, 78, 74, 78, 0, 81, 83],
+        [84, 0, 81, 79, 76, 0, 79, 0],
+        [88, 0, 91, 88, 86, 0, 83, 86],
+        [83, 0, 79, 83, 86, 0, 83, 79],
+        [81, 0, 76, 79, 81, 0, 83, 86],
+        [83, 0, 86, 88, 91, 0, 88, 0],
+      ]),
+      counter: expandBars([
+        [79, 0, 78, 76, 71, 0, 76, 78],
+        [78, 0, 74, 71, 67, 0, 71, 74],
+        [74, 0, 69, 66, 69, 0, 74, 76],
+        [76, 0, 72, 71, 67, 0, 71, 0],
+        [79, 0, 83, 79, 78, 0, 74, 78],
+        [76, 0, 71, 74, 79, 0, 74, 71],
+        [72, 0, 69, 71, 72, 0, 76, 79],
+        [76, 0, 78, 79, 83, 0, 79, 0],
+      ]),
+      kick: [1, 0, 1, 0, 1, 0, 1, 0],
+      snare: [0, 0, 1, 0, 0, 0, 1, 1],
+      hat: [2, 1, 2, 1, 2, 1, 2, 2],
+    },
+    // Bridge: Atmospheric half-time breakdown
+    {
+      chords: [
+        [48, 52, 55, 59], [45, 48, 52, 55], [47, 50, 54, 57], [52, 55, 59, 62],
+        [48, 52, 55, 59], [50, 54, 57, 62], [47, 51, 54, 59], [47, 51, 54, 59],
+      ],
+      bassPattern: [0, 0, 0, 7, 12, 0, 0, 7],
+      lead: expandBars([
+        [76, 0, 0, 79, 81, 0, 79, 0],
+        [76, 0, 0, 74, 72, 0, 71, 0],
+        [74, 0, 78, 0, 81, 0, 78, 0],
+        [76, 0, 74, 71, 67, 0, 71, 0],
+        [79, 0, 83, 0, 84, 0, 83, 0],
+        [81, 0, 78, 0, 74, 0, 78, 0],
+        [79, 78, 75, 0, 78, 0, 81, 0],
+        [83, 0, 86, 0, 88, 0, 0, 0],
+      ]),
+      counter: expandBars([
+        [67, 0, 0, 71, 72, 0, 71, 0],
+        [69, 0, 0, 67, 64, 0, 62, 0],
+        [66, 0, 71, 0, 74, 0, 71, 0],
+        [67, 0, 66, 62, 59, 0, 62, 0],
+        [71, 0, 74, 0, 76, 0, 74, 0],
+        [74, 0, 71, 0, 66, 0, 71, 0],
+        [71, 70, 66, 0, 70, 0, 75, 0],
+        [75, 0, 79, 0, 81, 0, 0, 0],
+      ]),
+      kick: [1, 0, 0, 0, 1, 0, 0, 1],
+      snare: [0, 0, 0, 0, 1, 0, 0, 0],
+      hat: [1, 0, 1, 1, 2, 0, 1, 1],
+    },
+  ],
+};
+
+const RACE_EUROPE_SONG: SongArrangement = {
+  bpm: 132,
+  baseKeyMidi: 67, // G Major Orchestral Strings & Grand Prix Fusion (Paris, London, Rome, Barcelona, Berlin, Amsterdam, Zurich)
+  leadWave: 'triangle',
+  counterWave: 'sawtooth',
+  bassWave: 'triangle',
+  arpWave: 'triangle',
+  flavorMode: 'europe',
+  sections: [
+    {
+      chords: [
+        [55, 59, 62, 66], [50, 54, 57, 62], [52, 55, 59, 62], [47, 50, 54, 59],
+        [48, 52, 55, 59], [55, 59, 62, 66], [45, 48, 52, 55], [50, 54, 57, 60],
+      ],
+      bassPattern: [0, 0, 7, 12, 0, 0, 7, 5],
+      lead: expandBars([
+        [79, 0, 83, 86, 84, 83, 79, 0],
+        [81, 0, 78, 74, 78, 0, 81, 0],
+        [79, 0, 76, 71, 76, 0, 79, 0],
+        [78, 0, 74, 71, 74, 0, 71, 0],
+        [76, 0, 79, 83, 84, 0, 83, 79],
+        [79, 0, 83, 0, 86, 0, 83, 0],
+        [81, 0, 79, 76, 72, 0, 76, 79],
+        [81, 0, 78, 74, 78, 81, 86, 0],
+      ]),
+      counter: expandBars([
+        [71, 0, 74, 78, 76, 74, 71, 0],
+        [74, 0, 71, 66, 71, 0, 74, 0],
+        [71, 0, 67, 64, 67, 0, 71, 0],
+        [71, 0, 66, 62, 66, 0, 62, 0],
+        [67, 0, 71, 74, 76, 0, 74, 71],
+        [71, 0, 74, 0, 79, 0, 74, 0],
+        [72, 0, 71, 67, 64, 0, 67, 72],
+        [74, 0, 69, 66, 69, 74, 78, 0],
+      ]),
+      kick: [1, 0, 1, 0, 1, 0, 1, 0],
+      snare: [0, 0, 1, 0, 0, 0, 1, 0],
+      hat: [1, 1, 1, 1, 1, 1, 2, 1],
+    },
+    // B
+    {
+      chords: [
+        [52, 55, 59, 62], [48, 52, 55, 59], [50, 54, 57, 62], [55, 59, 62, 66],
+        [45, 48, 52, 55], [47, 50, 54, 59], [48, 52, 55, 59], [50, 54, 57, 60],
+      ],
+      bassPattern: [0, 7, 12, 7, 0, 7, 12, 10],
+      lead: expandBars([
+        [76, 79, 83, 0, 81, 79, 76, 0],
+        [79, 81, 84, 0, 83, 79, 76, 0],
+        [81, 0, 78, 74, 78, 0, 81, 83],
+        [86, 0, 83, 79, 83, 0, 86, 0],
+        [84, 0, 81, 76, 79, 0, 81, 0],
+        [83, 0, 78, 74, 78, 0, 83, 0],
+        [84, 83, 81, 79, 76, 0, 79, 84],
+        [86, 0, 81, 78, 81, 86, 88, 0],
+      ]),
+      counter: expandBars([
+        [67, 71, 74, 0, 72, 71, 67, 0],
+        [71, 72, 76, 0, 74, 71, 67, 0],
+        [74, 0, 69, 66, 69, 0, 74, 76],
+        [79, 0, 74, 71, 74, 0, 79, 0],
+        [76, 0, 72, 67, 71, 0, 72, 0],
+        [74, 0, 71, 66, 71, 0, 74, 0],
+        [76, 74, 72, 71, 67, 0, 71, 76],
+        [78, 0, 74, 69, 74, 78, 81, 0],
+      ]),
+      kick: [1, 0, 1, 0, 1, 0, 0, 1],
+      snare: [0, 0, 1, 0, 0, 0, 1, 1],
+      hat: [1, 2, 1, 1, 1, 2, 1, 1],
+    },
+    // Chorus
+    {
+      chords: [
+        [55, 59, 62, 67], [52, 55, 59, 64], [48, 52, 55, 60], [50, 54, 57, 62],
+        [55, 59, 62, 67], [47, 50, 54, 59], [48, 52, 55, 60], [50, 54, 57, 62],
+      ],
+      bassPattern: [0, 12, 7, 12, 0, 12, 5, 7],
+      lead: expandBars([
+        [86, 0, 83, 79, 86, 0, 91, 88],
+        [86, 0, 83, 79, 83, 0, 79, 0],
+        [84, 0, 81, 76, 84, 0, 86, 84],
+        [81, 0, 78, 74, 78, 0, 81, 0],
+        [86, 0, 91, 88, 86, 0, 83, 79],
+        [83, 0, 78, 83, 86, 0, 83, 0],
+        [84, 0, 86, 88, 91, 0, 88, 84],
+        [86, 84, 83, 81, 86, 0, 83, 0],
+      ]),
+      counter: expandBars([
+        [79, 0, 74, 71, 79, 0, 83, 79],
+        [79, 0, 74, 71, 74, 0, 71, 0],
+        [76, 0, 72, 67, 76, 0, 78, 76],
+        [74, 0, 69, 66, 69, 0, 74, 0],
+        [79, 0, 83, 79, 78, 0, 74, 71],
+        [74, 0, 71, 74, 79, 0, 74, 0],
+        [76, 0, 78, 79, 83, 0, 79, 76],
+        [78, 76, 74, 72, 78, 0, 74, 0],
+      ]),
+      kick: [1, 0, 1, 0, 1, 0, 1, 0],
+      snare: [0, 0, 1, 0, 0, 0, 1, 1],
+      hat: [2, 1, 1, 1, 2, 1, 2, 1],
+    },
+    // Bridge
+    {
+      chords: [
+        [48, 52, 55, 59], [50, 54, 57, 62], [52, 55, 59, 62], [52, 55, 59, 62],
+        [45, 48, 52, 55], [47, 50, 54, 59], [50, 54, 57, 60], [50, 54, 57, 62],
+      ],
+      bassPattern: [0, 0, 0, 7, 12, 0, 7, 0],
+      lead: expandBars([
+        [76, 0, 79, 0, 83, 0, 81, 0],
+        [78, 0, 81, 0, 86, 0, 81, 0],
+        [79, 0, 83, 0, 86, 0, 88, 0],
+        [86, 83, 79, 0, 83, 0, 0, 0],
+        [84, 0, 81, 0, 76, 0, 79, 0],
+        [83, 0, 78, 0, 74, 0, 78, 0],
+        [81, 0, 78, 74, 78, 0, 81, 83],
+        [86, 0, 88, 0, 90, 0, 86, 0],
+      ]),
+      counter: expandBars([
+        [67, 0, 71, 0, 74, 0, 72, 0],
+        [69, 0, 74, 0, 78, 0, 74, 0],
+        [71, 0, 74, 0, 79, 0, 81, 0],
+        [79, 74, 71, 0, 74, 0, 0, 0],
+        [76, 0, 72, 0, 67, 0, 71, 0],
+        [74, 0, 71, 0, 66, 0, 71, 0],
+        [74, 0, 69, 66, 69, 0, 74, 76],
+        [78, 0, 81, 0, 83, 0, 78, 0],
+      ]),
+      kick: [1, 0, 0, 0, 1, 0, 1, 0],
+      snare: [0, 0, 1, 0, 0, 0, 1, 0],
+      hat: [1, 0, 1, 1, 2, 0, 1, 1],
+    },
+  ],
+};
+
+const RACE_AMERICAS_SONG: SongArrangement = {
+  bpm: 138,
+  baseKeyMidi: 69, // A minor Brass & Funk Bass Highway Groove (NY, SF, Miami, Vancouver, Rio)
+  leadWave: 'sawtooth',
+  counterWave: 'square',
+  bassWave: 'sawtooth',
+  arpWave: 'triangle',
+  flavorMode: 'americas',
+  sections: [
+    {
+      chords: [
+        [45, 48, 52, 55], [45, 48, 52, 55], [41, 45, 48, 52], [43, 47, 50, 55],
+        [45, 48, 52, 55], [50, 53, 57, 60], [43, 47, 50, 55], [40, 44, 47, 52],
+      ],
+      bassPattern: [0, 0, 10, 12, 0, 7, 10, 12],
+      lead: expandBars([
+        [76, 0, 79, 81, 79, 0, 76, 72],
+        [76, 0, 72, 0, 69, 0, 72, 74],
+        [77, 0, 76, 72, 69, 0, 72, 77],
+        [79, 0, 76, 74, 71, 0, 74, 79],
+        [81, 0, 79, 76, 79, 0, 81, 84],
+        [81, 0, 77, 74, 77, 0, 81, 0],
+        [79, 0, 74, 71, 74, 0, 79, 83],
+        [80, 0, 76, 71, 76, 0, 0, 0],
+      ]),
+      counter: expandBars([
+        [69, 0, 72, 74, 72, 0, 69, 64],
+        [69, 0, 64, 0, 60, 0, 64, 67],
+        [69, 0, 67, 64, 60, 0, 64, 69],
+        [71, 0, 67, 65, 62, 0, 65, 71],
+        [72, 0, 71, 69, 71, 0, 72, 76],
+        [74, 0, 69, 65, 69, 0, 74, 0],
+        [71, 0, 67, 62, 67, 0, 71, 74],
+        [71, 0, 68, 64, 68, 0, 0, 0],
+      ]),
+      kick: [1, 0, 1, 0, 1, 0, 1, 1],
+      snare: [0, 0, 1, 0, 0, 0, 1, 0],
+      hat: [1, 1, 2, 1, 1, 1, 2, 1],
+    },
+    // B
+    {
+      chords: [
+        [41, 45, 48, 52], [43, 47, 50, 55], [45, 48, 52, 55], [45, 48, 52, 55],
+        [50, 53, 57, 60], [43, 47, 50, 55], [40, 44, 47, 52], [40, 44, 47, 52],
+      ],
+      bassPattern: [0, 12, 0, 7, 0, 12, 10, 7],
+      lead: expandBars([
+        [77, 0, 81, 84, 81, 0, 77, 0],
+        [79, 0, 83, 86, 83, 0, 79, 0],
+        [81, 0, 79, 76, 79, 0, 81, 84],
+        [88, 0, 84, 81, 84, 0, 88, 0],
+        [86, 0, 81, 77, 81, 0, 86, 0],
+        [83, 0, 79, 74, 79, 0, 83, 0],
+        [80, 0, 76, 71, 76, 0, 80, 83],
+        [88, 0, 83, 80, 83, 0, 88, 0],
+      ]),
+      counter: expandBars([
+        [69, 0, 72, 77, 72, 0, 69, 0],
+        [71, 0, 74, 79, 74, 0, 71, 0],
+        [72, 0, 71, 69, 71, 0, 72, 76],
+        [79, 0, 76, 72, 76, 0, 79, 0],
+        [77, 0, 74, 69, 74, 0, 77, 0],
+        [74, 0, 71, 67, 71, 0, 74, 0],
+        [71, 0, 68, 64, 68, 0, 71, 76],
+        [79, 0, 76, 71, 76, 0, 79, 0],
+      ]),
+      kick: [1, 0, 1, 0, 1, 0, 0, 1],
+      snare: [0, 0, 1, 0, 0, 1, 1, 0],
+      hat: [2, 1, 1, 1, 2, 1, 2, 1],
+    },
+    // Chorus: Funky brass anthem!
+    {
+      chords: [
+        [45, 48, 52, 57], [43, 47, 50, 55], [41, 45, 48, 53], [40, 44, 47, 52],
+        [45, 48, 52, 57], [50, 53, 57, 62], [43, 47, 50, 55], [40, 44, 47, 52],
+      ],
+      bassPattern: [0, 10, 12, 0, 7, 10, 12, 7],
+      lead: expandBars([
+        [81, 0, 84, 88, 86, 84, 81, 0],
+        [83, 0, 79, 74, 79, 0, 83, 0],
+        [84, 0, 81, 77, 81, 0, 84, 88],
+        [88, 0, 83, 80, 76, 0, 80, 83],
+        [81, 0, 88, 91, 88, 0, 84, 81],
+        [86, 0, 81, 77, 81, 0, 86, 88],
+        [83, 0, 79, 74, 79, 0, 83, 86],
+        [88, 0, 86, 83, 80, 0, 83, 0],
+      ]),
+      counter: expandBars([
+        [72, 0, 76, 81, 79, 76, 72, 0],
+        [74, 0, 71, 67, 71, 0, 74, 0],
+        [76, 0, 72, 69, 72, 0, 76, 79],
+        [80, 0, 76, 71, 68, 0, 71, 76],
+        [72, 0, 79, 83, 79, 0, 76, 72],
+        [77, 0, 74, 69, 74, 0, 77, 79],
+        [74, 0, 71, 67, 71, 0, 74, 79],
+        [80, 0, 76, 74, 71, 0, 74, 0],
+      ]),
+      kick: [1, 0, 1, 0, 1, 0, 1, 0],
+      snare: [0, 0, 1, 0, 0, 0, 1, 1],
+      hat: [2, 1, 2, 1, 2, 1, 2, 2],
+    },
+    // Bridge
+    {
+      chords: [
+        [41, 45, 48, 52], [45, 48, 52, 55], [50, 53, 57, 60], [43, 47, 50, 55],
+        [41, 45, 48, 52], [45, 48, 52, 55], [40, 44, 47, 52], [40, 44, 47, 52],
+      ],
+      bassPattern: [0, 0, 7, 10, 12, 0, 7, 0],
+      lead: expandBars([
+        [77, 0, 76, 72, 74, 0, 77, 0],
+        [76, 0, 72, 69, 72, 0, 76, 0],
+        [74, 0, 77, 81, 79, 0, 77, 0],
+        [79, 0, 76, 74, 71, 0, 74, 0],
+        [81, 0, 77, 72, 77, 0, 81, 0],
+        [84, 0, 81, 76, 79, 0, 81, 0],
+        [83, 0, 80, 76, 80, 0, 83, 86],
+        [88, 0, 86, 83, 80, 0, 0, 0],
+      ]),
+      counter: expandBars([
+        [69, 0, 67, 64, 65, 0, 69, 0],
+        [67, 0, 64, 60, 64, 0, 67, 0],
+        [65, 0, 69, 72, 70, 0, 69, 0],
+        [71, 0, 67, 65, 62, 0, 65, 0],
+        [72, 0, 69, 64, 69, 0, 72, 0],
+        [76, 0, 72, 67, 71, 0, 72, 0],
+        [74, 0, 71, 68, 71, 0, 74, 76],
+        [80, 0, 76, 74, 71, 0, 0, 0],
+      ]),
+      kick: [1, 0, 0, 1, 1, 0, 1, 0],
+      snare: [0, 0, 1, 0, 0, 0, 1, 0],
+      hat: [1, 1, 2, 1, 1, 1, 2, 1],
+    },
+  ],
+};
+
+const RACE_OCEANIA_SONG: SongArrangement = {
+  bpm: 135,
+  baseKeyMidi: 60, // C Major sunlit marimba/world-beat fusion (Sydney, Cairo)
+  leadWave: 'triangle',
+  counterWave: 'sine',
+  bassWave: 'triangle',
+  arpWave: 'triangle',
+  flavorMode: 'oceania',
+  sections: [
+    {
+      chords: [
+        [48, 52, 55, 60], [53, 57, 60, 65], [55, 59, 62, 67], [45, 48, 52, 57],
+        [48, 52, 55, 60], [53, 57, 60, 65], [50, 53, 57, 62], [55, 59, 62, 67],
+      ],
+      bassPattern: [0, 0, 7, 12, 0, 7, 5, 7],
+      lead: expandBars([
+        [72, 0, 76, 79, 84, 0, 79, 76],
+        [77, 0, 81, 84, 81, 0, 77, 0],
+        [79, 0, 83, 86, 83, 0, 79, 76],
+        [81, 0, 76, 72, 76, 0, 81, 0],
+        [72, 0, 79, 76, 84, 0, 81, 79],
+        [77, 0, 81, 77, 84, 0, 81, 77],
+        [74, 0, 77, 81, 79, 0, 77, 74],
+        [79, 0, 83, 86, 88, 0, 86, 0],
+      ]),
+      counter: expandBars([
+        [64, 0, 67, 72, 76, 0, 72, 67],
+        [69, 0, 72, 77, 72, 0, 69, 0],
+        [71, 0, 74, 79, 74, 0, 71, 67],
+        [72, 0, 69, 64, 69, 0, 72, 0],
+        [64, 0, 72, 67, 76, 0, 72, 71],
+        [69, 0, 72, 69, 77, 0, 72, 69],
+        [65, 0, 69, 72, 71, 0, 69, 65],
+        [71, 0, 74, 79, 81, 0, 79, 0],
+      ]),
+      kick: [1, 0, 1, 0, 1, 0, 1, 0],
+      snare: [0, 0, 1, 0, 0, 0, 1, 0],
+      hat: [1, 2, 1, 1, 1, 2, 1, 1],
+    },
+    // B
+    RACE_EUROPE_SONG.sections[1],
+    // Chorus
+    {
+      chords: [
+        [48, 52, 55, 60], [55, 59, 62, 67], [45, 48, 52, 57], [53, 57, 60, 65],
+        [48, 52, 55, 60], [53, 57, 60, 65], [50, 53, 57, 62], [55, 59, 62, 67],
+      ],
+      bassPattern: [0, 12, 7, 12, 0, 12, 5, 7],
+      lead: expandBars([
+        [84, 0, 88, 91, 88, 0, 84, 79],
+        [86, 0, 83, 79, 83, 0, 86, 0],
+        [81, 0, 84, 88, 84, 0, 81, 76],
+        [81, 0, 77, 72, 77, 0, 81, 84],
+        [84, 0, 79, 84, 88, 0, 84, 81],
+        [81, 0, 77, 81, 84, 0, 81, 77],
+        [77, 0, 81, 86, 84, 0, 81, 77],
+        [79, 83, 86, 0, 91, 0, 88, 0],
+      ]),
+      counter: expandBars([
+        [76, 0, 79, 84, 79, 0, 76, 72],
+        [79, 0, 74, 71, 74, 0, 79, 0],
+        [72, 0, 76, 81, 76, 0, 72, 69],
+        [72, 0, 69, 65, 69, 0, 72, 76],
+        [76, 0, 72, 76, 79, 0, 76, 72],
+        [72, 0, 69, 72, 77, 0, 72, 69],
+        [69, 0, 74, 77, 76, 0, 74, 69],
+        [71, 74, 79, 0, 83, 0, 79, 0],
+      ]),
+      kick: [1, 0, 1, 0, 1, 0, 1, 0],
+      snare: [0, 0, 1, 0, 0, 0, 1, 1],
+      hat: [2, 1, 1, 1, 2, 1, 2, 1],
+    },
+    RACE_ASIA_SONG.sections[3],
+  ],
+};
+
+const STAR_SONG: SongArrangement = {
+  bpm: 162,
+  baseKeyMidi: 72,
+  leadWave: 'square',
+  counterWave: 'sawtooth',
+  bassWave: 'sawtooth',
+  arpWave: 'square',
+  flavorMode: 'star',
+  sections: [
+    {
+      chords: [
+        [48, 52, 55, 60], [50, 53, 57, 62], [48, 52, 55, 60], [50, 53, 57, 62],
+        [52, 55, 59, 64], [53, 57, 60, 65], [55, 59, 62, 67], [55, 59, 62, 67],
+      ],
+      bassPattern: [0, 12, 0, 12, 0, 12, 0, 12],
+      lead: expandBars([
+        [84, 84, 84, 79, 84, 84, 88, 84],
+        [86, 86, 86, 81, 86, 86, 89, 86],
+        [84, 88, 91, 88, 84, 88, 91, 96],
+        [86, 89, 93, 89, 86, 89, 93, 89],
+        [88, 91, 95, 91, 88, 91, 95, 91],
+        [89, 93, 96, 93, 89, 93, 96, 93],
+        [91, 95, 98, 95, 91, 95, 98, 95],
+        [96, 0, 91, 0, 88, 0, 84, 0],
+      ]),
+      counter: expandBars([
+        [72, 76, 79, 76, 72, 76, 79, 76],
+        [74, 77, 81, 77, 74, 77, 81, 77],
+        [76, 79, 84, 79, 76, 79, 84, 79],
+        [77, 81, 86, 81, 77, 81, 86, 81],
+        [79, 83, 88, 83, 79, 83, 88, 83],
+        [81, 84, 89, 84, 81, 84, 89, 84],
+        [83, 86, 91, 86, 83, 86, 91, 86],
+        [84, 0, 79, 0, 76, 0, 72, 0],
+      ]),
+      kick: [1, 0, 1, 0, 1, 0, 1, 0],
+      snare: [0, 1, 0, 1, 0, 1, 0, 1],
+      hat: [2, 1, 2, 1, 2, 1, 2, 1],
+    },
+    RACE_ASIA_SONG.sections[2],
+    RACE_AMERICAS_SONG.sections[2],
+    RACE_EUROPE_SONG.sections[2],
+  ],
+};
+
+const RESULTS_SONG: SongArrangement = {
+  bpm: 122,
+  baseKeyMidi: 60,
+  leadWave: 'triangle',
+  counterWave: 'sawtooth',
+  bassWave: 'triangle',
+  arpWave: 'triangle',
+  flavorMode: 'results',
+  sections: [
+    TITLE_SONG.sections[2],
+    TITLE_SONG.sections[0],
+    TITLE_SONG.sections[2],
+    GARAGE_SONG.sections[0],
+  ],
+};
+
+export class SoundEngine {
+  private ctx: AudioContext | null = null;
+  private masterGain: GainNode | null = null;
+  private noiseBuffer: AudioBuffer | null = null;
+  private engineOsc: OscillatorNode | null = null;
+  private engineSubOsc: OscillatorNode | null = null;
+  private engineGain: GainNode | null = null;
+  private driftNoise: AudioBufferSourceNode | null = null;
+  private driftGain: GainNode | null = null;
+
+  private muted = false;
+  private volume = 0.7;
+  private bgmMode: BgmMode = 'none';
+  private region: WorldRegion = 'asia_me';
+  private bgmTimer: number | null = null;
+  private bgmStep = 0; // 0 .. 255 (32 bars x 8 eighth-notes per bar!)
+
+  private ensureContext(): AudioContext | null {
+    if (typeof window === 'undefined') return null;
+    if (!this.ctx) {
+      const AC =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (!AC) return null;
+      this.ctx = new AC();
+      this.masterGain = this.ctx.createGain();
+      this.masterGain.gain.value = this.muted ? 0 : this.volume;
+      this.masterGain.connect(this.ctx.destination);
+      this.buildNoiseBuffer(this.ctx);
+    }
+    if (this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
+    return this.ctx;
+  }
+
+  private buildNoiseBuffer(ctx: AudioContext) {
+    if (this.noiseBuffer) return;
+    const len = Math.floor(ctx.sampleRate * 0.5);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+    this.noiseBuffer = buf;
+  }
+
+  unlock() {
+    this.ensureContext();
+  }
+
+  setRegion(region: WorldRegion) {
+    this.region = region;
+  }
+
+  setMuted(muted: boolean) {
+    this.muted = muted;
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setTargetAtTime(muted ? 0 : this.volume, this.ctx.currentTime, 0.03);
+    }
+  }
+
+  setVolume(vol: number) {
+    this.volume = Math.max(0, Math.min(1, vol));
+    if (this.masterGain && this.ctx && !this.muted) {
+      this.masterGain.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.03);
+    }
+  }
+
+  private midiToFreq(midi: number): number {
+    return 440 * Math.pow(2, (midi - 69) / 12);
+  }
+
+  private getSongForMode(mode: BgmMode): SongArrangement {
+    if (mode === 'title') return TITLE_SONG;
+    if (mode === 'garage') return GARAGE_SONG;
+    if (mode === 'star') return STAR_SONG;
+    if (mode === 'results') return RESULTS_SONG;
+    if (this.region === 'europe') return RACE_EUROPE_SONG;
+    if (this.region === 'americas') return RACE_AMERICAS_SONG;
+    if (this.region === 'oceania_africa') return RACE_OCEANIA_SONG;
+    return RACE_ASIA_SONG;
+  }
+
+  private playTone(
+    freq: number,
+    dur: number,
+    type: OscillatorType,
+    vol: number,
+    delay = 0,
+    slideToFreq?: number,
+    filterCutoff?: number
+  ) {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain || this.muted) return;
+    const t0 = ctx.currentTime + delay;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, t0);
+    if (slideToFreq !== undefined) {
+      osc.frequency.exponentialRampToValueAtTime(Math.max(40, slideToFreq), t0 + dur);
+    }
+
+    g.gain.setValueAtTime(0.0008, t0);
+    g.gain.linearRampToValueAtTime(vol, t0 + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0008, t0 + dur);
+
+    if (filterCutoff) {
+      const f = ctx.createBiquadFilter();
+      f.type = 'lowpass';
+      f.frequency.setValueAtTime(filterCutoff, t0);
+      f.frequency.exponentialRampToValueAtTime(Math.max(260, filterCutoff * 0.45), t0 + dur);
+      osc.connect(f);
+      f.connect(g);
+    } else {
+      osc.connect(g);
+    }
+    g.connect(this.masterGain);
+    osc.start(t0);
+    osc.stop(t0 + dur + 0.025);
+  }
+
+  private playNoiseDrum(
+    dur: number,
+    vol: number,
+    filterType: BiquadFilterType,
+    freq: number,
+    q = 1.0,
+    delay = 0
+  ) {
+    const ctx = this.ctx;
+    if (!ctx || !this.masterGain || !this.noiseBuffer || this.muted) return;
+    const t0 = ctx.currentTime + delay;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+
+    const f = ctx.createBiquadFilter();
+    f.type = filterType;
+    f.frequency.setValueAtTime(freq, t0);
+    f.Q.value = q;
+
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(vol, t0);
+    g.gain.exponentialRampToValueAtTime(0.0008, t0 + dur);
+
+    src.connect(f);
+    f.connect(g);
+    g.connect(this.masterGain);
+    src.start(t0);
+    src.stop(t0 + dur + 0.02);
+  }
+
+  private playDrumKick(vol = 0.09) {
+    this.playTone(158, 0.11, 'sine', vol, 0, 42);
+    this.playTone(95, 0.045, 'triangle', vol * 0.45, 0, 35);
+  }
+
+  private playDrumSnare(vol = 0.048) {
+    this.playNoiseDrum(0.11, vol, 'bandpass', 1850, 0.9);
+    this.playTone(195, 0.06, 'triangle', vol * 0.65, 0, 95);
+  }
+
+  private playHiHat(open: boolean, vol = 0.018) {
+    this.playNoiseDrum(open ? 0.13 : 0.032, open ? vol * 1.25 : vol, 'highpass', 6400, 1.4);
+  }
+
+  private playCrash(vol = 0.042) {
+    this.playNoiseDrum(0.58, vol, 'highpass', 4200, 0.7);
+  }
+
+  // ── BGM Sequencer (32 bars = 256 eighth-note steps!) ──
+  setBgmMode(mode: BgmMode) {
+    if (mode === this.bgmMode) return;
+    const prev = this.bgmMode;
+    this.bgmMode = mode;
+    this.stopBgmTimer();
+
+    if (mode === 'race_final' && prev === 'race') {
+      this.playFinalLapFanfare();
+    }
+    if (mode === 'results') {
+      this.playResultsFanfare();
+    }
+    if (mode === 'none') return;
+
+    this.bgmStep = 0;
+
+    const tickMs = () => {
+      const song = this.getSongForMode(this.bgmMode);
+      const tempoMult = this.bgmMode === 'race_final' ? 1.2 : 1.0;
+      const eighthNoteMs = (60 / (song.bpm * tempoMult)) * 500;
+      return Math.max(70, Math.round(eighthNoteMs));
+    };
+
+    const runStep = () => {
+      if (this.bgmMode === 'none') return;
+      this.triggerBgmStep(this.bgmMode, this.bgmStep++);
+      this.bgmTimer = window.setTimeout(runStep, tickMs());
+    };
+    this.bgmTimer = window.setTimeout(runStep, mode === 'race_final' ? 880 : 90);
+  }
+
+  private stopBgmTimer() {
+    if (this.bgmTimer !== null) {
+      window.clearTimeout(this.bgmTimer);
+      this.bgmTimer = null;
+    }
+  }
+
+  private triggerBgmStep(mode: BgmMode, stepRaw: number) {
+    if (this.muted) return;
+    const ctx = this.ctx;
+    if (!ctx || ctx.state !== 'running') return;
+
+    const song = this.getSongForMode(mode);
+    const step = stepRaw % 256; // 32 bars × 8 eighth-notes per bar!
+    const sectionIdx = Math.floor(step / 64) as 0 | 1 | 2 | 3; // A -> B -> Chorus -> Bridge
+    const stepInSection = step % 64;
+    const barIdx = Math.floor(stepInSection / 8);
+    const beat = stepInSection % 8; // 0..7 eighth notes in bar
+
+    const section = song.sections[sectionIdx];
+    const chord = section.chords[barIdx];
+    const semi = mode === 'race_final' ? 1 : 0; // +1 semitone key-up on Final Lap!
+    const isChorus = sectionIdx === 2;
+    const isBridge = sectionIdx === 3;
+    const stepDur = (60 / (song.bpm * (mode === 'race_final' ? 1.2 : 1.0))) * 0.48;
+
+    // Crash cymbal on the downbeat of every 8-bar section transition!
+    if (stepInSection === 0) {
+      this.playCrash(isChorus ? 0.048 : 0.03);
+    }
+
+    // ── Track 1: Lead Melody ──
+    const leadNote = section.lead[stepInSection];
+    if (leadNote > 0) {
+      const vol = isChorus ? 0.036 : isBridge ? 0.028 : 0.031;
+      const cutoff =
+        song.flavorMode === 'americas'
+          ? 2800
+          : song.flavorMode === 'europe'
+            ? 2400
+            : 3400;
+      this.playTone(this.midiToFreq(leadNote + semi), stepDur * 1.45, song.leadWave, vol, 0, undefined, cutoff);
+      // Octave sparkle on chorus in Asia/Star
+      if (isChorus && (song.flavorMode === 'asia' || song.flavorMode === 'star')) {
+        this.playTone(this.midiToFreq(leadNote + semi + 12), stepDur * 0.85, 'triangle', 0.012);
+      }
+    }
+
+    // ── Track 2: Counter-Melody / Harmony ──
+    const counterNote = section.counter[stepInSection];
+    if (counterNote > 0 && (mode !== 'garage' || beat % 2 === 0)) {
+      this.playTone(
+        this.midiToFreq(counterNote + semi),
+        stepDur * 1.5,
+        song.counterWave,
+        isChorus ? 0.02 : 0.014,
+        0,
+        undefined,
+        2100
+      );
+    }
+
+    // ── Track 3: Groovy Bassline ──
+    const bassRoot = chord[0] - 12 + semi;
+    const bassOff = section.bassPattern[beat];
+    if (beat === 0 || bassOff > 0) {
+      const bMidi = bassRoot + (beat === 0 ? 0 : bassOff);
+      this.playTone(
+        this.midiToFreq(bMidi),
+        stepDur * 0.92,
+        song.bassWave,
+        mode === 'garage' ? 0.05 : 0.044,
+        0,
+        undefined,
+        song.flavorMode === 'americas' ? 920 : 680
+      );
+    }
+
+    // ── Track 4: Chord Arpeggio / Rhythmic Comping ──
+    const arpMidi = chord[beat % chord.length] + 12 + semi;
+    if (song.flavorMode === 'citypop') {
+      // Smooth electric-piano off-beat chord stab
+      if (beat === 0 || beat === 3 || beat === 6) {
+        chord.forEach((n) => {
+          this.playTone(this.midiToFreq(n + semi), stepDur * 2.1, 'triangle', 0.013);
+        });
+      }
+    } else if (song.flavorMode === 'americas' && (beat === 0 || beat === 3 || beat === 6)) {
+      // Punchy brass stab chords!
+      chord.forEach((n) => {
+        this.playTone(this.midiToFreq(n + 12 + semi), stepDur * 0.95, 'sawtooth', 0.009, 0, undefined, 1900);
+      });
+    } else {
+      // Shimmering arpeggio sparkle
+      this.playTone(this.midiToFreq(arpMidi), stepDur * 0.72, song.arpWave, 0.012, 0, undefined, 2800);
+    }
+
+    // ── Track 5: Regional Flavor Pad / Sustained Strings ──
+    if (beat === 0) {
+      const padVol = song.flavorMode === 'europe' ? 0.012 : 0.008;
+      chord.slice(0, 3).forEach((n) => {
+        this.playTone(this.midiToFreq(n + semi), stepDur * 7.2, 'sine', padVol, 0, undefined, 1500);
+      });
+    }
+
+    // ── Track 6: Full Drum Kit (Kick, Snare, Closed/Open Hi-Hat + Fill) ──
+    const isFillBar = barIdx === 7 && beat >= 4;
+    if (section.kick[beat]) {
+      this.playDrumKick(mode === 'garage' ? 0.06 : 0.088);
+    }
+    if (section.snare[beat] || (isFillBar && beat % 2 === 1)) {
+      this.playDrumSnare(isFillBar ? 0.052 : 0.042);
+    }
+    const hatCode = section.hat[beat];
+    if (hatCode > 0 || (mode === 'race_final' && beat % 2 === 1)) {
+      this.playHiHat(hatCode === 2, mode === 'garage' ? 0.012 : 0.018);
+    }
+  }
+
+  // ── Continuous Engine & Drift Loops ──
+  updateEngine(speedRatio: number, active: boolean, drifting: boolean, driftTier: number) {
+    if (!active || this.muted) {
+      if (this.engineGain && this.ctx) {
+        this.engineGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.06);
+      }
+      if (this.driftGain && this.ctx) {
+        this.driftGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.05);
+      }
+      return;
+    }
+
+    const ctx = this.ctx;
+    if (!ctx || !this.masterGain || ctx.state !== 'running') return;
+
+    if (!this.engineOsc) {
+      this.engineOsc = ctx.createOscillator();
+      this.engineSubOsc = ctx.createOscillator();
+      this.engineGain = ctx.createGain();
+      this.engineOsc.type = 'sawtooth';
+      this.engineSubOsc.type = 'triangle';
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = 460;
+      this.engineGain.gain.value = 0;
+      this.engineOsc.connect(filter);
+      this.engineSubOsc.connect(filter);
+      filter.connect(this.engineGain);
+      this.engineGain.connect(this.masterGain);
+      this.engineOsc.start();
+      this.engineSubOsc.start();
+    }
+
+    const rpmFreq = 62 + Math.max(0, Math.min(1.4, speedRatio)) * 168;
+    this.engineOsc.frequency.setTargetAtTime(rpmFreq, ctx.currentTime, 0.04);
+    this.engineSubOsc?.frequency.setTargetAtTime(rpmFreq * 0.5, ctx.currentTime, 0.04);
+    this.engineGain?.gain.setTargetAtTime(0.042 + Math.min(1, speedRatio) * 0.036, ctx.currentTime, 0.05);
+
+    if (drifting) {
+      if (!this.driftNoise) {
+        const buf = ctx.createBuffer(1, ctx.sampleRate * 1.2, ctx.sampleRate);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * 0.4;
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        src.loop = true;
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.value = 1400;
+        bp.Q.value = 2.6;
+        this.driftGain = ctx.createGain();
+        this.driftGain.gain.value = 0;
+        src.connect(bp);
+        bp.connect(this.driftGain);
+        this.driftGain.connect(this.masterGain);
+        src.start();
+        this.driftNoise = src;
+      }
+      this.driftGain?.gain.setTargetAtTime(0.036 + driftTier * 0.014, ctx.currentTime, 0.04);
+    } else if (this.driftGain) {
+      this.driftGain.gain.setTargetAtTime(0, ctx.currentTime, 0.04);
+    }
+  }
+
+  // ── One-Shot SFX ──
+  playClick() {
+    this.playTone(760, 0.06, 'triangle', 0.09, 0, 980);
+  }
+
+  playPartSnap() {
+    this.playTone(420, 0.08, 'square', 0.07, 0, 740);
+    this.playTone(980, 0.11, 'sine', 0.08, 0.04);
+  }
+
+  playCountdownBeep(go: boolean) {
+    if (go) {
+      this.playTone(880, 0.36, 'square', 0.085, 0);
+      this.playTone(1108, 0.36, 'triangle', 0.09, 0);
+      this.playTone(1320, 0.42, 'sine', 0.1, 0);
+    } else {
+      this.playTone(440, 0.16, 'triangle', 0.1);
+    }
+  }
+
+  playCoin() {
+    this.playTone(987, 0.07, 'sine', 0.11, 0);
+    this.playTone(1318, 0.18, 'sine', 0.11, 0.065);
+  }
+
+  playItemRouletteTick() {
+    this.playTone(680 + Math.random() * 240, 0.03, 'square', 0.035);
+  }
+
+  playBoost(tier: 1 | 2 | 3) {
+    const start = tier === 3 ? 340 : tier === 2 ? 260 : 210;
+    const end = tier === 3 ? 1120 : tier === 2 ? 880 : 660;
+    this.playTone(start, 0.28, 'sawtooth', 0.08, 0, end);
+    this.playTone(start * 1.5, 0.24, 'triangle', 0.07, 0.03, end * 1.2);
+  }
+
+  playHit() {
+    this.playTone(280, 0.24, 'sawtooth', 0.12, 0, 72);
+    this.playTone(190, 0.18, 'square', 0.08, 0.06, 58);
+  }
+
+  playShellLaunch() {
+    this.playTone(540, 0.12, 'triangle', 0.09, 0, 180);
+  }
+
+  playFinalLapFanfare() {
+    const seq = [587, 659, 740, 880, 987, 1174];
+    seq.forEach((f, idx) => this.playTone(f, 0.18, 'sawtooth', 0.07, idx * 0.08, undefined, 2800));
+    this.playCrash(0.055);
+  }
+
+  playResultsFanfare() {
+    const seq = [523, 659, 784, 1046, 784, 1046];
+    seq.forEach((f, idx) => this.playTone(f, 0.26, 'triangle', 0.09, idx * 0.11));
+    this.playCrash(0.045);
+  }
+
+  dispose() {
+    this.stopBgmTimer();
+    try {
+      this.engineOsc?.stop();
+      this.engineSubOsc?.stop();
+      this.driftNoise?.stop();
+    } catch {
+      // ignore
+    }
+    this.engineOsc = null;
+    this.engineSubOsc = null;
+    this.driftNoise = null;
+  }
+}
+
+export const soundEngine = new SoundEngine();

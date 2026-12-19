@@ -1,0 +1,8 @@
+{
+  "name": "GEO KART WORLD",
+  "description": "世界を舞台に、PeerJSのオンライン対戦とマシンカスタムが楽しめる3Dカートレースゲーム。",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
