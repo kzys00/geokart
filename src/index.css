@@ -113,11 +113,31 @@
   background: rgba(56, 189, 248, 0.9);
 }
 
+@keyframes gkw-logo-float {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-5px); }
+}
+
+.gkw-logo-float {
+  animation: gkw-logo-float 4.2s ease-in-out infinite;
+}
+
+@keyframes gkw-bubble-float {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-6px); }
+}
+
+.gkw-bubble-float {
+  animation: gkw-bubble-float 3.2s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .final-lap-pulse,
   .rank-pop,
   .roulette-spin,
-  .speed-lines-active {
+  .speed-lines-active,
+  .gkw-logo-float,
+  .gkw-bubble-float {
     animation: none !important;
   }
 }

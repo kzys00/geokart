@@ -57,6 +57,7 @@ const INITIAL_HUD: RaceHudState = {
   boostActive: false,
   starActive: false,
   spinActive: false,
+  rocketState: 'none',
   gliding: false,
   driftTier: 0,
   wrongWay: false,

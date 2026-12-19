@@ -258,6 +258,8 @@ export interface KartState {
   // Rocket start
   rocketCharge: number; // 0..1 during countdown
   rocketTriggered: boolean;
+  rocketState: 'none' | 'boost' | 'stall';
+  rocketFxTimer: number;
 
   // Effects
   boostTimer: number;
@@ -376,6 +378,7 @@ export interface RaceHudState {
   boostActive: boolean;
   starActive: boolean;
   spinActive: boolean;
+  rocketState: 'none' | 'boost' | 'stall';
   gliding: boolean;
   driftTier: 0 | 1 | 2 | 3;
   wrongWay: boolean;
@@ -453,7 +456,7 @@ export interface GeoLandmarkFootprint {
 export interface BuiltTrackData {
   courseId: CourseId;
   cityId: CityId;
-  roadHalfWidth: number; // 5.5m (total width = 11m)
+  roadHalfWidth: number; // 10.5m (total width = 21.0m, 8 karts side-by-side)
   points: GeoPoint[];
   tangents: Array<{ x: number; z: number }>;
   normals: Array<{ x: number; z: number }>;
@@ -528,6 +531,8 @@ export type NetMessage =
       boostTimer: number;
       starTimer: number;
       spinTimer: number;
+      rocketState?: 'none' | 'boost' | 'stall';
+      rocketFxTimer?: number;
       coins: number;
       lap: number;
       trackProgress: number;

@@ -1288,6 +1288,22 @@ export class SoundEngine {
     this.playTone(start * 1.5, 0.24, 'triangle', 0.07, 0.03, end * 1.2);
   }
 
+  playRocketStart() {
+    // Rising turbine sweep + punchy sub chord + filtered whoosh burst
+    this.playTone(190, 0.52, 'sawtooth', 0.095, 0, 1280, 3200);
+    this.playTone(285, 0.48, 'triangle', 0.085, 0.02, 1620);
+    this.playTone(110, 0.32, 'sine', 0.13, 0, 58);
+    this.playNoiseDrum(0.45, 0.085, 'bandpass', 1400, 0.85, 0.02);
+    this.playTone(1046, 0.28, 'sine', 0.075, 0.08, 1568);
+  }
+
+  playStall() {
+    // Descending sputter + muted backfire puff
+    this.playTone(220, 0.24, 'sawtooth', 0.085, 0, 68, 700);
+    this.playTone(165, 0.22, 'square', 0.06, 0.12, 52, 500);
+    this.playNoiseDrum(0.28, 0.075, 'lowpass', 620, 1.2, 0);
+  }
+
   playHit() {
     this.playTone(280, 0.24, 'sawtooth', 0.12, 0, 72);
     this.playTone(190, 0.18, 'square', 0.08, 0.06, 58);

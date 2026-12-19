@@ -14,7 +14,24 @@ import type {
 
 const GRAVITY = 28.0;
 const KART_RADIUS = 1.15;
-const GUARDRAIL_LIMIT_PAD = 0.25; // Kart slides cleanly inside the 5.5m half-width + curb edge
+const GUARDRAIL_LIMIT_PAD = 0.25; // Kart slides cleanly inside the roadHalfWidth + curb edge
+
+/**
+ * Pure countdown Rocket Start evaluator:
+ * - Held continuously from early countdown (e.g. from "3" onward) -> false start 'stall'
+ * - Holding at GO! after pressing shortly before "1" -> turbo 'boost'
+ * - Otherwise -> 'none' (normal instant launch)
+ */
+export function evaluateRocketStart(
+  heldFromEarly: boolean,
+  windowHoldSec: number,
+  holdingAtGo: boolean
+): 'boost' | 'stall' | 'none' {
+  if (!holdingAtGo) return 'none';
+  if (heldFromEarly) return 'stall';
+  if (windowHoldSec >= 0.28) return 'boost';
+  return 'none';
+}
 
 export function normalizeAngle(a: number): number {
   let x = a;
@@ -30,13 +47,13 @@ export function createInitialKarts(
 ): KartState[] {
   const n = track.points.length;
   return players.map((p, idx) => {
-    const row = Math.floor(idx / 2);
-    const col = idx % 2 === 0 ? -1 : 1;
-    const splineIdx = (n - 3 - row * 2 + n * 4) % n;
+    const row = Math.floor(idx / 4);
+    const col = idx % 4;
+    const splineIdx = (n - 3 - row * 2 - (col % 2 === 1 ? 1 : 0) + n * 4) % n;
     const pt = track.points[splineIdx];
     const tan = track.tangents[splineIdx];
     const norm = track.normals[splineIdx];
-    const latOffset = col * 2.35;
+    const latOffset = (col - 1.5) * 4.2;
     const heading = Math.atan2(tan.x, tan.z);
 
     return {
@@ -69,6 +86,8 @@ export function createInitialKarts(
 
       rocketCharge: 0,
       rocketTriggered: false,
+      rocketState: 'none',
+      rocketFxTimer: 0,
 
       boostTimer: 0,
       boostStrength: 1.0,
@@ -95,7 +114,7 @@ export function createInitialKarts(
       finishTimeMs: null,
       rank: idx + 1,
 
-      cpuLaneBias: (idx % 3 - 1) * 2.0,
+      cpuLaneBias: ((idx % 5) - 2) * 3.1,
       cpuDecisionTimer: 0,
       cpuStuckTimer: 0,
     };
@@ -107,7 +126,7 @@ export function createTrackItemBoxes(track: BuiltTrackData): ItemBoxState[] {
   for (const rowIdx of track.itemBoxRows) {
     const p = track.points[rowIdx];
     const norm = track.normals[rowIdx];
-    for (const off of [-3.1, 0, 3.1]) {
+    for (const off of [-6.8, -3.4, 0, 3.4, 6.8]) {
       boxes.push({
         id: `box_${rowIdx}_${off}`,
         x: p.x + norm.x * off,
@@ -128,7 +147,7 @@ export function createTrackCoins(track: BuiltTrackData): CoinState[] {
       const idx = (startIdx + k * 2) % n;
       const p = track.points[idx];
       const norm = track.normals[idx];
-      const side = startIdx % 2 === 0 ? -2.1 : 2.1;
+      const side = startIdx % 2 === 0 ? -4.8 : 4.8;
       coins.push({
         id: `coin_${startIdx}_${k}`,
         x: p.x + norm.x * side,
@@ -169,8 +188,12 @@ export function computeCpuInput(
   kart.cpuDecisionTimer -= dt;
   if (kart.cpuDecisionTimer <= 0) {
     kart.cpuDecisionTimer = 1.4 + Math.random() * 1.4;
-    const baseLane = difficulty === 'hard' ? Math.sign(track.curvatures[targetIdx]) * 2.2 : (Math.random() - 0.5) * 4.4;
-    kart.cpuLaneBias = Math.max(-3.6, Math.min(3.6, baseLane));
+    const maxLane = Math.max(3.6, track.roadHalfWidth - 3.3);
+    const baseLane =
+      difficulty === 'hard'
+        ? Math.sign(track.curvatures[targetIdx]) * Math.min(maxLane, 5.2)
+        : (Math.random() - 0.5) * maxLane * 1.8;
+    kart.cpuLaneBias = Math.max(-maxLane, Math.min(maxLane, baseLane));
   }
 
   const tx = pt.x + norm.x * kart.cpuLaneBias;
@@ -255,7 +278,7 @@ export function activateHeldItem(
       ttl: 45,
     });
   } else if (item === 'green_shell' || item === 'red_shell') {
-    const speed = 48.0;
+    const speed = 62.0;
     let targetId: string | null = null;
     if (item === 'red_shell') {
       // Lock onto nearest rival ahead by progress
@@ -318,6 +341,10 @@ export function stepKartPhysics(
   if (kart.invulnTimer > 0) kart.invulnTimer = Math.max(0, kart.invulnTimer - dt);
   if (kart.starTimer > 0) kart.starTimer = Math.max(0, kart.starTimer - dt);
   if (kart.hopTimer > 0) kart.hopTimer = Math.max(0, kart.hopTimer - dt);
+  if (kart.rocketFxTimer > 0) {
+    kart.rocketFxTimer = Math.max(0, kart.rocketFxTimer - dt);
+    if (kart.rocketFxTimer <= 0) kart.rocketState = 'none';
+  }
 
   if (kart.rouletteTimer > 0) {
     kart.rouletteTimer = Math.max(0, kart.rouletteTimer - dt);
@@ -335,10 +362,10 @@ export function stepKartPhysics(
     activateHeldItem(kart, allKarts, cb);
   }
 
-  // Steering input
+  // Steering input (snappy response & higher max lock for tight cornering!)
   const steerInput = (input.left ? 1 : 0) - (input.right ? 1 : 0);
-  const smoothSteerTarget = steerInput * 0.55;
-  kart.steerAngle += (smoothSteerTarget - kart.steerAngle) * Math.min(1, dt * 12);
+  const smoothSteerTarget = steerInput * 0.68;
+  kart.steerAngle += (smoothSteerTarget - kart.steerAngle) * Math.min(1, dt * 18);
 
   // If spinning out, decelerate & spin visually without steering control
   if (kart.spinTimer > 0) {
@@ -357,12 +384,13 @@ export function stepKartPhysics(
   const slowMult = kart.slowTimer > 0 ? 0.65 : 1.0;
   const maxSpd = stats.maxSpeed * coinBonus * Math.max(starMult, boostMult) * offroadMult * slowMult;
 
-  // Longitudinal acceleration (reaches top speed smoothly in ~3.0 seconds)
+  // Longitudinal acceleration (snappy low-to-mid surge for thrilling speed feel!)
   if (input.forward && !kart.finished) {
-    const accelRate = kart.boostTimer > 0 ? stats.accel * 2.2 : stats.accel;
+    const lowMidBoost = kart.speed < maxSpd * 0.65 ? 1.28 : 1.04;
+    const accelRate = kart.boostTimer > 0 ? stats.accel * 2.35 : stats.accel * lowMidBoost;
     kart.speed += accelRate * dt;
   } else if (input.backward) {
-    kart.speed -= stats.accel * 1.15 * dt;
+    kart.speed -= stats.accel * 1.25 * dt;
   } else {
     // Natural rolling resistance
     const drag = kart.grounded ? 6.5 : 1.2;
@@ -408,27 +436,27 @@ export function stepKartPhysics(
     kart.driftTier = 0;
   }
 
-  // Speed-sensitive grippy steering
+  // Speed-sensitive ultra-grippy steering & crisp drift carving
   const speedRatio = Math.min(1, Math.abs(kart.speed) / stats.maxSpeed);
   const reverseSign = kart.speed >= -0.2 ? 1 : -1;
-  const speedDamp = 0.58 + 0.42 * (1 - speedRatio * 0.42); // prevents twitchy over-steering at top speed
+  const speedDamp = 0.72 + 0.28 * (1 - speedRatio * 0.28);
   let turnRate = 0;
 
   if (kart.drifting) {
-    const baseTurn = kart.driftDir * 0.65 + steerInput * 0.52;
-    turnRate = baseTurn * stats.handling * 1.18 * steerSensitivity;
+    const baseTurn = kart.driftDir * 0.8 + steerInput * 0.62;
+    turnRate = baseTurn * stats.handling * 1.32 * steerSensitivity;
   } else {
     turnRate = steerInput * stats.handling * speedDamp * steerSensitivity * reverseSign;
   }
-  const activeTurnScale = Math.abs(kart.speed) < 0.8 ? 0 : Math.min(1, Math.abs(kart.speed) / 5.5);
+  const activeTurnScale = Math.abs(kart.speed) < 0.6 ? 0 : Math.min(1, Math.abs(kart.speed) / 4.2);
   kart.heading = normalizeAngle(kart.heading + turnRate * activeTurnScale * dt * (kart.gliding ? stats.airControl : 1));
 
-  // Integrate XZ velocity with mild drift slip angle
+  // Integrate XZ velocity with high apex-hugging lateral grip
   const forwardX = Math.sin(kart.heading);
   const forwardZ = Math.cos(kart.heading);
   const targetVx = forwardX * kart.speed;
   const targetVz = forwardZ * kart.speed;
-  const lateralGrip = kart.drifting ? 5.2 : 11.5;
+  const lateralGrip = kart.drifting ? 8.2 : 14.5;
   const lerp = Math.min(1, dt * lateralGrip);
   kart.vx += (targetVx - kart.vx) * lerp;
   kart.vz += (targetVz - kart.vz) * lerp;

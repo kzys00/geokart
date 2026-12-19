@@ -16,8 +16,63 @@ import { getCity, getCourse } from './worlds';
 
 const TRACK_CACHE = new Map<string, BuiltTrackData>();
 const API_TIMEOUT_MS = 8000; // 8-second resilient timeout before clean procedural fallback
-const ROAD_HALF_WIDTH = 5.5; // Total road width = 11.0m (1m = 1.0 unit)
-const BUILDING_CLEARANCE_M = ROAD_HALF_WIDTH + 4.8; // Prevent buildings overlapping road + curb
+const ROAD_HALF_WIDTH = 10.5; // Total road width = 21.0m (room for 8 karts side-by-side!)
+const BUILDING_CLEARANCE_M = ROAD_HALF_WIDTH + 9.0; // Strict clearance margin outside road + curb
+const GROUND_BASE_Y = -0.35; // Clean flush grounding for flat courses
+
+/**
+ * Exact minimum Euclidean distance from point (x, z) to the closed road centerline segments.
+ */
+export function minDistToTrackCenterline(x: number, z: number, trackPts: GeoPoint[]): number {
+  const n = trackPts.length;
+  if (n === 0) return Infinity;
+  let bestSq = Infinity;
+  for (let i = 0; i < n; i++) {
+    const a = trackPts[i];
+    const b = trackPts[(i + 1) % n];
+    const abx = b.x - a.x;
+    const abz = b.z - a.z;
+    const abLenSq = abx * abx + abz * abz;
+    let t = 0;
+    if (abLenSq > 1e-6) {
+      t = ((x - a.x) * abx + (z - a.z) * abz) / abLenSq;
+      if (t < 0) t = 0;
+      else if (t > 1) t = 1;
+    }
+    const px = a.x + abx * t;
+    const pz = a.z + abz * t;
+    const dx = x - px;
+    const dz = z - pz;
+    const dSq = dx * dx + dz * dz;
+    if (dSq < bestSq) bestSq = dSq;
+  }
+  return Math.sqrt(bestSq);
+}
+
+/**
+ * Minimum clearance of a polygon (all vertices, edge midpoints, and centroid) to the road centerline.
+ */
+export function minPolygonDistToTrack(
+  polygon: Array<{ x: number; z: number }>,
+  trackPts: GeoPoint[]
+): number {
+  if (polygon.length === 0) return Infinity;
+  let minD = Infinity;
+  let cx = 0;
+  let cz = 0;
+  for (let i = 0; i < polygon.length; i++) {
+    const a = polygon[i];
+    const b = polygon[(i + 1) % polygon.length];
+    cx += a.x;
+    cz += a.z;
+    const dVert = minDistToTrackCenterline(a.x, a.z, trackPts);
+    if (dVert < minD) minD = dVert;
+    const dMid = minDistToTrackCenterline((a.x + b.x) * 0.5, (a.z + b.z) * 0.5, trackPts);
+    if (dMid < minD) minD = dMid;
+  }
+  const dCenter = minDistToTrackCenterline(cx / polygon.length, cz / polygon.length, trackPts);
+  return Math.min(minD, dCenter);
+}
 
 function seededRandom(seed: number): () => number {
   let s = seed % 2147483647;
@@ -252,12 +307,12 @@ async function fetchOverpassMapObjects(
         buildings.push({
           id: `osm_${el.id}`,
           polygon: poly,
-          height,
-          baseY: 0,
+          height: Math.min(height, 78),
+          baseY: GROUND_BASE_Y,
           kind,
           tintIndex: el.id % 6,
-          hasHelipad: kind === 'skyscraper' && el.id % 5 === 0,
-          hasNeonSign: kind === 'commercial' && el.id % 3 === 0,
+          hasHelipad: kind === 'skyscraper' && el.id % 11 === 0,
+          hasNeonSign: kind === 'commercial' && el.id % 7 === 0,
         });
       } else if (el.tags.highway && crossRoads.length < 42) {
         const wMeters = /primary|secondary/.test(el.tags.highway) ? 9.5 : 6.0;
@@ -302,11 +357,11 @@ function buildLandmarkAnchors(
   const ensureClear = (tx: number, tz: number, safeRadius: number) => {
     let bestX = tx;
     let bestZ = tz;
-    for (let iter = 0; iter < 3; iter++) {
+    for (let iter = 0; iter < 5; iter++) {
       let minD = Infinity;
       let px = cx;
       let pz = cz;
-      for (let i = 0; i < trackPts.length; i += 4) {
+      for (let i = 0; i < trackPts.length; i += 2) {
         const d = Math.hypot(bestX - trackPts[i].x, bestZ - trackPts[i].z);
         if (d < minD) {
           minD = d;
@@ -318,7 +373,7 @@ function buildLandmarkAnchors(
       const dx = bestX - px;
       const dz = bestZ - pz;
       const len = Math.hypot(dx, dz) || 1;
-      const push = safeRadius - minD + 8;
+      const push = safeRadius - minD + 12;
       bestX += (dx / len) * push;
       bestZ += (dz / len) * push;
     }
@@ -326,30 +381,33 @@ function buildLandmarkAnchors(
   };
 
   if (city.id === 'tokyo') {
-    const palacePos = ensureClear(cx - spanX * 0.24, cz - spanZ * 0.08, 42);
-    const stationPos = ensureClear(cx + spanX * 0.24, cz + spanZ * 0.06, 36);
-    const towerPos = ensureClear(cx, cz - spanZ * 0.45, 38);
+    const palacePos = ensureClear(cx - spanX * 0.24, cz - spanZ * 0.08, 62);
+    const stationPos = ensureClear(cx + spanX * 0.24, cz + spanZ * 0.06, 56);
+    const towerPos = ensureClear(cx, cz - spanZ * 0.48, 54);
     return [
-      { kind: 'imperial_palace', x: palacePos.x, z: palacePos.z, y: -1.8, rotationY: 0.12, scale: 1.0 },
-      { kind: 'tokyo_station', x: stationPos.x, z: stationPos.z, y: -1.8, rotationY: Math.PI * 0.5, scale: 1.0 },
-      { kind: 'city_main', x: towerPos.x, z: towerPos.z, y: -2.0, rotationY: 0, scale: 1.0 },
+      { kind: 'imperial_palace', x: palacePos.x, z: palacePos.z, y: GROUND_BASE_Y, rotationY: 0.12, scale: 1.0 },
+      { kind: 'tokyo_station', x: stationPos.x, z: stationPos.z, y: GROUND_BASE_Y, rotationY: Math.PI * 0.5, scale: 1.0 },
+      { kind: 'city_main', x: towerPos.x, z: towerPos.z, y: GROUND_BASE_Y, rotationY: 0, scale: 1.0 },
     ];
   }
 
-  return [{ kind: 'city_main', x: cx, z: cz, y: -2.0, rotationY: 0, scale: 1.0 }];
+  const mainPos = ensureClear(cx, cz, 56);
+  return [{ kind: 'city_main', x: mainPos.x, z: mainPos.z, y: GROUND_BASE_Y, rotationY: 0, scale: 1.0 }];
 }
 
 /**
- * Push buildings away from track centerline so none ever protrude onto the 11m road + curbs.
+ * Strictly verify every polygon vertex, edge midpoint & centroid stays outside the road + safety margin.
+ * Buildings overlapping the corridor are shifted outward once and re-verified, or skipped cleanly.
  */
 function clearBuildingsFromTrack(
   buildings: GeoBuilding[],
   trackPts: GeoPoint[]
 ): GeoBuilding[] {
   const safe: GeoBuilding[] = [];
-  const stride = Math.max(1, Math.floor(trackPts.length / 180));
+  const strictMargin = ROAD_HALF_WIDTH + 8.0; // >= 18.5m from centerline (8.0m past road edge!)
 
   for (const b of buildings) {
+    if (b.polygon.length < 3) continue;
     let cx = 0;
     let cz = 0;
     for (const p of b.polygon) {
@@ -364,48 +422,36 @@ function clearBuildingsFromTrack(
       const d = Math.hypot(p.x - cx, p.z - cz);
       if (d > radius) radius = d;
     }
-    if (radius > 75 || radius < 2.5) continue;
+    // Skip ultra-tiny clutter and huge multi-block footprints
+    if (radius > 68 || radius < 3.5) continue;
 
-    let nearestIdx = 0;
-    let nearestDist = Infinity;
-    for (let i = 0; i < trackPts.length; i += stride) {
-      const dx = cx - trackPts[i].x;
-      const dz = cz - trackPts[i].z;
-      const d = Math.hypot(dx, dz);
-      if (d < nearestDist) {
-        nearestDist = d;
-        nearestIdx = i;
-      }
+    // Fast exact check on every vertex, edge midpoint, and centroid
+    const polyDist = minPolygonDistToTrack(b.polygon, trackPts);
+    if (polyDist >= strictMargin) {
+      safe.push({ ...b, baseY: GROUND_BASE_Y });
+      continue;
     }
 
-    const minDist = radius + BUILDING_CLEARANCE_M;
-    const basePt = trackPts[nearestIdx];
-
-    if (nearestDist < minDist) {
-      // Shift away along vector from track point to building center
-      let nx = cx - basePt.x;
-      let nz = cz - basePt.z;
-      const len = Math.hypot(nx, nz) || 1;
-      nx /= len;
-      nz /= len;
-      const shift = minDist - nearestDist + 3.0;
-      const shiftedPoly = b.polygon.map((p) => ({ x: p.x + nx * shift, z: p.z + nz * shift }));
-
-      // Confirm shifted center still stays clear of neighboring road segments
-      const scx = cx + nx * shift;
-      const scz = cz + nz * shift;
-      let stillColliding = false;
-      for (let i = 0; i < trackPts.length; i += stride) {
-        if (Math.hypot(scx - trackPts[i].x, scz - trackPts[i].z) < radius + ROAD_HALF_WIDTH + 2.2) {
-          stillColliding = true;
-          break;
-        }
+    // Attempt one clean push away from nearest centerline point
+    let nearestPt = trackPts[0];
+    let nearestDist = Infinity;
+    for (let i = 0; i < trackPts.length; i++) {
+      const d = Math.hypot(cx - trackPts[i].x, cz - trackPts[i].z);
+      if (d < nearestDist) {
+        nearestDist = d;
+        nearestPt = trackPts[i];
       }
-      if (stillColliding) continue;
+    }
+    let nx = cx - nearestPt.x;
+    let nz = cz - nearestPt.z;
+    const len = Math.hypot(nx, nz) || 1;
+    nx /= len;
+    nz /= len;
+    const shift = Math.max(0, strictMargin - polyDist) + 4.0;
+    const shiftedPoly = b.polygon.map((p) => ({ x: p.x + nx * shift, z: p.z + nz * shift }));
 
-      safe.push({ ...b, polygon: shiftedPoly, baseY: basePt.y * 0.65 });
-    } else {
-      safe.push({ ...b, baseY: basePt.y * 0.45 });
+    if (minPolygonDistToTrack(shiftedPoly, trackPts) >= strictMargin) {
+      safe.push({ ...b, polygon: shiftedPoly, baseY: GROUND_BASE_Y });
     }
   }
   return safe;
@@ -450,34 +496,25 @@ function buildProceduralCityObjects(
     city.archStyle === 'sandstone_pyramid';
 
   const n = pts.length;
-  const bStride = Math.max(4, Math.floor(n / 68));
+  const bStride = Math.max(6, Math.floor(n / 44)); // Cleaner, less cluttered architectural rhythm
+  const strictMargin = BUILDING_CLEARANCE_M; // ROAD_HALF_WIDTH + 9.0
 
   for (let i = 0; i < n; i += bStride) {
     // Keep start/finish straight clear of giant clutter right at the arch
-    if (i < 5 || i > n - 5) continue;
+    if (i < 6 || i > n - 6) continue;
     const p = pts[i];
     const norm = normals[i];
 
     for (const side of [-1, 1]) {
       const isWaterfront = course.variant === 'waterfront' && side === 1;
-      if (isWaterfront && rng() > 0.25) continue;
-      if (rng() < 0.12) continue;
+      if (isWaterfront && rng() > 0.2) continue;
+      if (rng() < 0.2) continue;
 
-      const w = 11 + rng() * 14;
-      const d = 10 + rng() * 12;
-      const distOut = ROAD_HALF_WIDTH + 9.5 + d * 0.5 + rng() * 10;
+      const w = 13 + rng() * 14;
+      const d = 12 + rng() * 12;
+      const distOut = strictMargin + d * 0.55 + 4.0 + rng() * 12;
       const cx = p.x + norm.x * side * distOut;
       const cz = p.z + norm.z * side * distOut;
-
-      // Avoid placing right across another part of the track loop
-      let tooClose = false;
-      for (let j = 0; j < n; j += 8) {
-        if (Math.hypot(cx - pts[j].x, cz - pts[j].z) < ROAD_HALF_WIDTH + Math.max(w, d) * 0.55 + 2.5) {
-          tooClose = true;
-          break;
-        }
-      }
-      if (tooClose) continue;
 
       // Align polygon tangent to road
       const angle = Math.atan2(norm.x, norm.z);
@@ -495,30 +532,33 @@ function buildProceduralCityObjects(
         z: cz + lx * sin + lz * cos,
       }));
 
+      // Guarantee every single polygon corner stays strictly clear of the ENTIRE track loop!
+      if (minPolygonDistToTrack(corners, pts) < ROAD_HALF_WIDTH + 8.5) continue;
+
       let height: number;
       let kind: GeoBuilding['kind'];
       const roll = rng();
       if (tallCity) {
-        if (roll < 0.52) {
+        if (roll < 0.45) {
           kind = 'skyscraper';
-          height = 38 + rng() * 68;
+          height = 32 + rng() * 44;
         } else {
           kind = 'commercial';
-          height = 16 + rng() * 20;
+          height = 14 + rng() * 16;
         }
       } else if (historicLow) {
         kind = roll < 0.35 ? 'commercial' : 'residential';
-        height = 8 + rng() * 13;
+        height = 8 + rng() * 11;
       } else {
-        if (roll < 0.24) {
+        if (roll < 0.2) {
           kind = 'skyscraper';
-          height = 32 + rng() * 44;
-        } else if (roll < 0.64) {
+          height = 28 + rng() * 34;
+        } else if (roll < 0.6) {
           kind = 'commercial';
-          height = 14 + rng() * 16;
+          height = 13 + rng() * 14;
         } else {
           kind = 'residential';
-          height = 9 + rng() * 10;
+          height = 9 + rng() * 9;
         }
       }
 
@@ -526,48 +566,42 @@ function buildProceduralCityObjects(
         id: `proc_${i}_${side}`,
         polygon: corners,
         height,
-        baseY: p.y - 2.0,
+        baseY: GROUND_BASE_Y,
         kind,
         tintIndex: Math.floor(rng() * 6),
-        hasHelipad: kind === 'skyscraper' && rng() < 0.35,
-        hasNeonSign: kind === 'commercial' && rng() < 0.55,
+        hasHelipad: kind === 'skyscraper' && rng() < 0.12,
+        hasNeonSign: kind === 'commercial' && rng() < 0.18,
       });
 
-      // Add a second skyline ring behind skyscrapers
-      if (tallCity && rng() < 0.45) {
-        const d2 = distOut + 26 + rng() * 18;
+      // Sparse clean skyline silhouette ring in tall cities only
+      if (tallCity && rng() < 0.24) {
+        const d2 = distOut + 32 + rng() * 20;
         const c2x = p.x + norm.x * side * d2;
         const c2z = p.z + norm.z * side * d2;
-        let blocked = false;
-        for (let j = 0; j < n; j += 10) {
-          if (Math.hypot(c2x - pts[j].x, c2z - pts[j].z) < ROAD_HALF_WIDTH + 16) {
-            blocked = true;
-            break;
-          }
-        }
-        if (!blocked) {
-          const bw = 15 + rng() * 18;
-          const bd = 14 + rng() * 16;
+        const bw = 16 + rng() * 18;
+        const bd = 15 + rng() * 16;
+        const bgCorners = [
+          { x: c2x - bw * 0.5, z: c2z - bd * 0.5 },
+          { x: c2x + bw * 0.5, z: c2z - bd * 0.5 },
+          { x: c2x + bw * 0.5, z: c2z + bd * 0.5 },
+          { x: c2x - bw * 0.5, z: c2z + bd * 0.5 },
+        ];
+        if (minPolygonDistToTrack(bgCorners, pts) >= ROAD_HALF_WIDTH + 16) {
           buildings.push({
             id: `proc2_${i}_${side}`,
-            polygon: [
-              { x: c2x - bw * 0.5, z: c2z - bd * 0.5 },
-              { x: c2x + bw * 0.5, z: c2z - bd * 0.5 },
-              { x: c2x + bw * 0.5, z: c2z + bd * 0.5 },
-              { x: c2x - bw * 0.5, z: c2z + bd * 0.5 },
-            ],
-            height: 45 + rng() * 82,
-            baseY: p.y - 3.0,
+            polygon: bgCorners,
+            height: 38 + rng() * 52,
+            baseY: GROUND_BASE_Y,
             kind: 'skyscraper',
             tintIndex: Math.floor(rng() * 6),
-            hasHelipad: rng() < 0.3,
+            hasHelipad: false,
           });
         }
       }
     }
   }
 
-  // Water strip for waterfront / coastal / canal cities
+  // Water strip for waterfront / coastal / canal cities (safely pushed outside wide road!)
   if (
     course.variant === 'waterfront' ||
     city.id === 'amsterdam' ||
@@ -579,11 +613,11 @@ function buildProceduralCityObjects(
     const waterLine: Array<{ x: number; z: number }> = [];
     for (let i = 0; i < n; i += 6) {
       waterLine.push({
-        x: pts[i].x + normals[i].x * 48,
-        z: pts[i].z + normals[i].z * 48,
+        x: pts[i].x + normals[i].x * 68,
+        z: pts[i].z + normals[i].z * 68,
       });
     }
-    waterAreas.push({ polygon: waterLine, isLine: true, width: 64 });
+    waterAreas.push({ polygon: waterLine, isLine: true, width: 72 });
   }
 
   // Decorative park plazas inside track centroid
@@ -597,10 +631,10 @@ function buildProceduralCityObjects(
   cz /= n;
   parks.push({
     polygon: [
-      { x: cx - 55, z: cz - 55 },
-      { x: cx + 55, z: cz - 55 },
-      { x: cx + 55, z: cz + 55 },
-      { x: cx - 55, z: cz + 55 },
+      { x: cx - 72, z: cz - 72 },
+      { x: cx + 72, z: cz - 72 },
+      { x: cx + 72, z: cz + 72 },
+      { x: cx - 72, z: cz + 72 },
     ],
   });
 
@@ -609,10 +643,10 @@ function buildProceduralCityObjects(
     const p = pts[i];
     const norm = normals[i];
     crossRoads.push({
-      width: 9,
+      width: 11,
       points: [
-        { x: p.x - norm.x * 45, z: p.z - norm.z * 45 },
-        { x: p.x + norm.x * 45, z: p.z + norm.z * 45 },
+        { x: p.x - norm.x * 58, z: p.z - norm.z * 58 },
+        { x: p.x + norm.x * 58, z: p.z + norm.z * 58 },
       ],
     });
   }
@@ -666,12 +700,12 @@ function buildSplineTrack(
     }
   }
 
-  // Build baseline curve & scale down huge real loops slightly if > 1400m so laps feel brisk (~35-55s)
-  const baseVectors = projected.map((p) => new THREE.Vector3(p.x, 0, p.z));
+  // Scale real road loop up by ~1.4x for a wider, grander racing feel
+  const baseVectors = projected.map((p) => new THREE.Vector3(p.x * 1.4, 0, p.z * 1.4));
   let curve = new THREE.CatmullRomCurve3(baseVectors, true, 'catmullrom', 0.45);
   let len = curve.getLength();
-  const targetMin = 820;
-  const targetMax = 1350;
+  const targetMin = 1150;
+  const targetMax = 1890;
   let scale = 1.0;
   if (len > targetMax) scale = targetMax / len;
   else if (len < targetMin) scale = targetMin / len;
@@ -689,59 +723,59 @@ function buildSplineTrack(
   const numPts = 220;
   const pts2d = curve.getSpacedPoints(numPts).slice(0, numPts);
 
-  // Elevation profile: real Open-Meteo relative heights OR city-themed hills (e.g. San Francisco!)
-  const elevProfile: number[] = [];
-  const baseElev = elevationSamples ? Math.min(...elevationSamples) : 0;
-  const elevAmpScale = city.id === 'sanfrancisco' ? 1.4 : 1.0;
-
-  for (let i = 0; i < numPts; i++) {
-    const t = i / numPts;
-    let y = 0;
-    if (elevationSamples && elevationSamples.length >= 4 && elevationSource === 'open-meteo') {
-      const fIdx = t * elevationSamples.length;
-      const i0 = Math.floor(fIdx) % elevationSamples.length;
-      const i1 = (i0 + 1) % elevationSamples.length;
-      const frac = fIdx - Math.floor(fIdx);
-      const rawH = (elevationSamples[i0] * (1 - frac) + elevationSamples[i1] * frac - baseElev) * scale;
-      y = Math.max(0, Math.min(24, rawH * elevAmpScale));
-    } else {
-      // Smooth scenic hills matching each city
-      const hillAmp =
-        city.id === 'sanfrancisco'
-          ? 14.5
-          : city.id === 'rio' || city.id === 'kyoto' || city.id === 'zurich'
-            ? 6.5
-            : course.variant === 'waterfront'
-              ? 4.2
-              : 2.8;
-      y =
-        Math.sin(t * Math.PI * 2) * hillAmp * 0.5 +
-        Math.sin(t * Math.PI * 4 + 0.8) * hillAmp * 0.35 +
-        hillAmp * 0.55;
-      // Keep start/finish straight relatively flat
-      const distFromStart = Math.min(t, 1 - t);
-      const flatten = Math.min(1, distFromStart / 0.1);
-      y *= flatten;
-    }
-    elevProfile.push(y);
-  }
-
-  // Multi-pass smoothing so roads never kink
-  for (let pass = 0; pass < 3; pass++) {
-    const copy = elevProfile.slice();
+  // Multi-pass gentle XZ smoothing so sharp 90° OSRM street corners sweep smoothly
+  // without folding the inner edge of our wide 21m road ribbon or guardrails!
+  const smoothed = pts2d.map((v) => ({ x: v.x, z: v.z }));
+  for (let pass = 0; pass < 6; pass++) {
+    const prevArr = smoothed.map((p) => ({ x: p.x, z: p.z }));
     for (let i = 0; i < numPts; i++) {
-      const prev = copy[(i - 1 + numPts) % numPts];
-      const curr = copy[i];
-      const next = copy[(i + 1) % numPts];
-      elevProfile[i] = prev * 0.25 + curr * 0.5 + next * 0.25;
+      const a = prevArr[(i - 1 + numPts) % numPts];
+      const b = prevArr[i];
+      const c = prevArr[(i + 1) % numPts];
+      smoothed[i].x = a.x * 0.22 + b.x * 0.56 + c.x * 0.22;
+      smoothed[i].z = a.z * 0.22 + b.z * 0.56 + c.z * 0.22;
     }
   }
 
-  const points: GeoPoint[] = pts2d.map((v, i) => ({
-    x: v.x,
-    y: elevProfile[i],
-    z: v.z,
-  }));
+  // Re-compute tangents & curvature temporarily so we can place Start/Finish (index 0)
+  // in the center of the straightest long avenue segment (never on a hairpin!)
+  const tmpTan: Array<{ x: number; z: number }> = [];
+  for (let i = 0; i < numPts; i++) {
+    const prev = smoothed[(i - 1 + numPts) % numPts];
+    const next = smoothed[(i + 1) % numPts];
+    const dx = next.x - prev.x;
+    const dz = next.z - prev.z;
+    const d = Math.hypot(dx, dz) || 1;
+    tmpTan.push({ x: dx / d, z: dz / d });
+  }
+  let bestStartIdx = 0;
+  let bestBendScore = Infinity;
+  const winHalf = 10;
+  for (let i = 0; i < numPts; i++) {
+    let score = 0;
+    for (let d = -winHalf; d <= winHalf; d++) {
+      const ta = tmpTan[(i + d - 2 + numPts * 2) % numPts];
+      const tb = tmpTan[(i + d + 2 + numPts * 2) % numPts];
+      score += Math.abs(Math.atan2(ta.x * tb.z - ta.z * tb.x, ta.x * tb.x + ta.z * tb.z));
+    }
+    if (score < bestBendScore) {
+      bestBendScore = score;
+      bestStartIdx = i;
+    }
+  }
+
+  // Completely flattened track elevation (y = 0) to eliminate unnatural bumps,
+  // steep slopes, camera jitter, and floating/sinking buildings!
+  void elevationSamples;
+  void elevationSource;
+  void roadSource;
+  void course;
+  void city;
+  const points: GeoPoint[] = [];
+  for (let i = 0; i < numPts; i++) {
+    const src = smoothed[(bestStartIdx + i) % numPts];
+    points.push({ x: src.x, y: 0, z: src.z });
+  }
 
   const tangents: Array<{ x: number; z: number }> = [];
   const normals: Array<{ x: number; z: number }> = [];
@@ -768,6 +802,15 @@ function buildSplineTrack(
     // Right-hand normal in XZ plane
     normals.push({ x: -tz, z: tx });
   }
+
+  // Recompute totalLength on the smoothed track
+  let smoothedLen = 0;
+  for (let i = 0; i < numPts; i++) {
+    const a = points[i];
+    const b = points[(i + 1) % numPts];
+    smoothedLen += Math.hypot(b.x - a.x, b.z - a.z);
+  }
+  len = smoothedLen;
 
   // Signed curvature for hologram curve chevron signs & CPU braking
   const curvatures: number[] = [];

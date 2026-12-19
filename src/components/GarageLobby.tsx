@@ -5,9 +5,6 @@ import {
   Copy,
   Flag,
   Globe,
-  Moon,
-  Sun,
-  Sunset,
   Wrench,
 } from 'lucide-react';
 import {
@@ -17,21 +14,19 @@ import {
   TIRE_CATALOG,
 } from '../game/catalog';
 import { soundEngine } from '../game/audio';
-import { getCitiesByRegion, getCity, getCourse, getCoursesByCity, REGION_TABS } from '../game/worlds';
+import { getCity, getCourse } from '../game/worlds';
 import type {
   ChassisId,
   CourseId,
-  CpuDifficulty,
   GliderId,
   KartStatBars,
   PlayerLobbyInfo,
   PlayMode,
   RoomSettings,
-  TimeOfDay,
   TireId,
-  WorldRegion,
 } from '../game/types';
 import { GarageViewport } from './GarageViewport';
+import { WorldMapSelect } from './WorldMapSelect';
 
 interface GarageLobbyProps {
   playMode: PlayMode;
@@ -76,7 +71,6 @@ export function GarageLobby({
 }: GarageLobbyProps) {
   const isHost = playMode === 'solo' || playMode === 'host';
   const [tab, setTab] = useState<'world' | 'garage'>(playMode === 'client' ? 'garage' : 'world');
-  const [region, setRegion] = useState<WorldRegion>('all');
   const [copied, setCopied] = useState(false);
 
   // Track previous bars to display cyan gain / red loss deltas live!
@@ -91,7 +85,6 @@ export function GarageLobby({
   const selectedCourse = getCourse(roomSettings.courseId);
   const selectedCity = getCity(selectedCourse.cityId);
   const localColor = players.find((p) => p.id === localPlayerId)?.color ?? '#ef4444';
-  const visibleCities = useMemo(() => getCitiesByRegion(region), [region]);
 
   const selectParts = (nextC: ChassisId, nextT: TireId, nextG: GliderId) => {
     setBaseBars(currentBars);
@@ -115,12 +108,6 @@ export function GarageLobby({
       courseId,
       timeOfDay: c.defaultTime,
     });
-  };
-
-  const timeIcon = (t: TimeOfDay) => {
-    if (t === 'day') return <Sun className="w-4 h-4" />;
-    if (t === 'sunset') return <Sunset className="w-4 h-4" />;
-    return <Moon className="w-4 h-4" />;
   };
 
   return (
@@ -379,190 +366,13 @@ export function GarageLobby({
           </div>
         </div>
       ) : (
-        /* ── World Select (20 Cities × 3 Courses = 60 Courses!) ── */
-        <div className="flex-1 flex flex-col lg:flex-row overflow-hidden">
-          <div className="flex-1 flex flex-col overflow-hidden p-4 md:p-5 gap-4">
-            {/* Region Filter Tabs */}
-            <div className="flex items-center gap-2 overflow-x-auto pb-1 shrink-0">
-              {REGION_TABS.map((rt) => {
-                const active = region === rt.id;
-                return (
-                  <button
-                    key={rt.id}
-                    type="button"
-                    onClick={() => setRegion(rt.id)}
-                    className={`px-4 py-2 rounded-lg text-xs font-black whitespace-nowrap cursor-pointer transition-colors ${
-                      active
-                        ? 'bg-sky-500 text-slate-950'
-                        : 'bg-slate-900 text-slate-300 border border-white/10 hover:border-white/30'
-                    }`}
-                  >
-                    {rt.labelJa}
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* 20 Cities Grid */}
-            <div className="flex-1 overflow-y-auto gkw-scroll grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 pr-1">
-              {visibleCities.map((city) => {
-                const cityCourses = getCoursesByCity(city.id);
-                const isCitySelected = selectedCity.id === city.id;
-                return (
-                  <div
-                    key={city.id}
-                    className={`rounded-xl p-3 border transition-colors ${
-                      isCitySelected
-                        ? 'bg-slate-900 border-amber-400/80'
-                        : 'bg-slate-900/75 border-white/10'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between mb-2">
-                      <div className="flex items-center gap-2">
-                        <span className="text-xl" aria-hidden="true">{city.flag}</span>
-                        <div>
-                          <div className="text-sm font-black text-white leading-tight">{city.nameJa}</div>
-                          <div className="text-[10px] font-bold text-slate-400 tracking-wider">{city.nameEn}</div>
-                        </div>
-                      </div>
-                      <span
-                        className="w-3 h-8 rounded-full shrink-0"
-                        style={{ background: city.accentColor }}
-                      />
-                    </div>
-                    <p className="text-[11px] text-slate-300 mb-2.5 line-clamp-1">{city.descriptionJa}</p>
-                    <div className="flex flex-col gap-1.5">
-                      {cityCourses.map((cr) => {
-                        const active = cr.id === roomSettings.courseId;
-                        return (
-                          <button
-                            key={cr.id}
-                            type="button"
-                            disabled={!isHost}
-                            onClick={() => selectCourse(cr.id)}
-                            className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center justify-between transition-colors cursor-pointer disabled:cursor-default ${
-                              active
-                                ? 'bg-amber-400 text-slate-950'
-                                : 'bg-slate-950/75 text-slate-200 hover:bg-slate-800'
-                            }`}
-                          >
-                            <span className="truncate">
-                              {cr.slotNumber}. {cr.nameJa}
-                            </span>
-                            <span className="text-[10px] opacity-80 shrink-0 ml-1">
-                              {'★'.repeat(cr.difficultyStars)}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Right Rules & Selected Course Summary Sidebar */}
-          <aside className="w-full lg:w-80 shrink-0 bg-slate-900/95 border-t lg:border-t-0 lg:border-l border-white/10 p-4 flex flex-col gap-4 overflow-y-auto">
-            <div>
-              <div className="text-xs font-bold text-sky-400 mb-1">選択中のコース</div>
-              <div className="text-lg font-black text-white">
-                {selectedCity.flag} {selectedCity.nameJa}
-              </div>
-              <div className="text-sm font-bold text-amber-300">{selectedCourse.nameJa}</div>
-              <div className="text-xs text-slate-300 mt-1">{selectedCourse.subtitleJa}</div>
-            </div>
-
-            {/* Time of Day */}
-            <div>
-              <div className="text-xs font-bold text-slate-400 mb-1.5">時間帯</div>
-              <div className="grid grid-cols-3 gap-1.5">
-                {(['day', 'sunset', 'night'] as TimeOfDay[]).map((tod) => (
-                  <button
-                    key={tod}
-                    type="button"
-                    disabled={!isHost}
-                    onClick={() => onUpdateSettings({ ...roomSettings, timeOfDay: tod })}
-                    className={`py-2 rounded-lg text-xs font-bold flex flex-col items-center gap-1 cursor-pointer ${
-                      roomSettings.timeOfDay === tod
-                        ? 'bg-sky-500 text-slate-950'
-                        : 'bg-slate-950 text-slate-300 border border-white/10'
-                    }`}
-                  >
-                    {timeIcon(tod)}
-                    <span>{tod === 'day' ? 'デイ' : tod === 'sunset' ? 'サンセット' : 'ナイト'}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Rules: Laps, CPU Count, Difficulty, Items */}
-            <div className="flex flex-col gap-3">
-              <label className="flex items-center justify-between text-xs font-bold">
-                <span className="text-slate-300">ラップ数</span>
-                <select
-                  disabled={!isHost}
-                  value={roomSettings.laps}
-                  onChange={(e) => onUpdateSettings({ ...roomSettings, laps: Number(e.target.value) })}
-                  className="bg-slate-950 border border-white/20 rounded-md px-2.5 py-1 text-white"
-                >
-                  {[1, 2, 3, 4, 5].map((l) => (
-                    <option key={l} value={l}>
-                      {l} 周
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="flex items-center justify-between text-xs font-bold">
-                <span className="text-slate-300">CPU台数</span>
-                <select
-                  disabled={!isHost}
-                  value={roomSettings.cpuCount}
-                  onChange={(e) => onUpdateSettings({ ...roomSettings, cpuCount: Number(e.target.value) })}
-                  className="bg-slate-950 border border-white/20 rounded-md px-2.5 py-1 text-white"
-                >
-                  {[0, 1, 2, 3, 4, 5, 6, 7].map((n) => (
-                    <option key={n} value={n}>
-                      {n} 台
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="flex items-center justify-between text-xs font-bold">
-                <span className="text-slate-300">CPU強さ</span>
-                <select
-                  disabled={!isHost}
-                  value={roomSettings.cpuDifficulty}
-                  onChange={(e) =>
-                    onUpdateSettings({
-                      ...roomSettings,
-                      cpuDifficulty: e.target.value as CpuDifficulty,
-                    })
-                  }
-                  className="bg-slate-950 border border-white/20 rounded-md px-2.5 py-1 text-white"
-                >
-                  <option value="easy">やさしい</option>
-                  <option value="normal">ふつう</option>
-                  <option value="hard">つよい</option>
-                </select>
-              </label>
-
-              <button
-                type="button"
-                disabled={!isHost}
-                onClick={() => onUpdateSettings({ ...roomSettings, itemsEnabled: !roomSettings.itemsEnabled })}
-                className="flex items-center justify-between text-xs font-bold px-3 py-2 rounded-lg bg-slate-950 border border-white/15 cursor-pointer"
-              >
-                <span className="text-slate-300">アイテム戦</span>
-                <span className={roomSettings.itemsEnabled ? 'text-emerald-400' : 'text-rose-400'}>
-                  {roomSettings.itemsEnabled ? 'ON' : 'OFF'}
-                </span>
-              </button>
-            </div>
-          </aside>
-        </div>
+        /* ── World Map Diorama & Checkered Laurel Emblem Selector ── */
+        <WorldMapSelect
+          isHost={isHost}
+          roomSettings={roomSettings}
+          onSelectCourse={selectCourse}
+          onUpdateSettings={onUpdateSettings}
+        />
       )}
 
       {/* Giant Bottom Action Bar */}

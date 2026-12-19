@@ -225,7 +225,7 @@ export function RaceHud({
         </div>
       )}
 
-      {/* CENTER: Countdown 3-2-1-GO! / FINAL LAP / Wrong Way */}
+      {/* CENTER: Countdown 3-2-1-GO! / Rocket Start / FINAL LAP / Wrong Way */}
       {hud.countdown >= 0 && (
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
           <div
@@ -233,6 +233,22 @@ export function RaceHud({
             style={{ color: hud.countdown === 0 ? '#4ade80' : '#fde047' }}
           >
             {hud.countdown === 0 ? 'GO!' : hud.countdown}
+          </div>
+        </div>
+      )}
+
+      {hud.countdown <= 0 && hud.rocketState === 'boost' && (
+        <div className="absolute top-28 left-1/2 -translate-x-1/2 pointer-events-none">
+          <div className="px-5 py-1.5 rounded-full bg-gradient-to-r from-sky-500/90 via-cyan-400/90 to-amber-400/90 text-slate-950 font-display font-black italic text-xl md:text-2xl tracking-wide shadow-[0_0_24px_rgba(56,189,248,0.85)] border border-white/70 whitespace-nowrap">
+            ROCKET START!
+          </div>
+        </div>
+      )}
+
+      {hud.countdown <= 0 && hud.rocketState === 'stall' && (
+        <div className="absolute top-28 left-1/2 -translate-x-1/2 pointer-events-none">
+          <div className="px-5 py-1.5 rounded-full bg-slate-900/88 text-amber-300 font-black text-base md:text-lg tracking-wider shadow-xl border border-amber-400/50 whitespace-nowrap">
+            エンスト…
           </div>
         </div>
       )}
@@ -284,40 +300,41 @@ export function RaceHud({
         )}
       </div>
 
-      {/* BOTTOM-RIGHT: Sleek Translucent Telemetry Panel (LAP / COINS / km/h) */}
+      {/* BOTTOM-RIGHT: Clean Glassmorphism Panel (LAP / COINS only — no speedometer!) */}
       <div
-        className="absolute bottom-5 right-5 px-5 py-3 rounded-2xl flex items-center gap-5 border border-white/15"
-        style={{ background: 'rgba(10, 16, 30, 0.82)' }}
+        className="absolute bottom-5 right-5 px-6 py-3.5 rounded-2xl flex items-center gap-6 border border-white/20 shadow-[0_10px_28px_rgba(0,0,0,0.45)]"
+        style={{ background: 'rgba(10, 16, 30, 0.84)' }}
       >
         <div className="text-center">
-          <div className="text-[10px] font-bold text-slate-400 tracking-widest">LAP</div>
           <div
-            className={`font-display font-black text-2xl leading-none font-mono-num ${
-              isFinalLap ? 'final-lap-pulse' : 'text-white'
+            className={`text-[11px] font-black tracking-widest leading-none mb-1 ${
+              isFinalLap ? 'text-rose-400 final-lap-pulse' : 'text-sky-200/80'
+            }`}
+          >
+            {isFinalLap ? 'FINAL LAP!' : 'LAP'}
+          </div>
+          <div
+            className={`font-display font-black text-3xl md:text-4xl leading-none font-mono-num ${
+              isFinalLap ? 'text-rose-400 final-lap-pulse' : 'text-white'
             }`}
           >
             {hud.lap}
-            <span className="text-base text-slate-400">/{hud.totalLaps}</span>
+            <span className={`text-lg md:text-xl ${isFinalLap ? 'text-rose-300/80' : 'text-slate-400'}`}>
+              /{hud.totalLaps}
+            </span>
           </div>
         </div>
 
-        <div className="w-px h-9 bg-white/15" />
+        <div className="w-px h-11 bg-white/20" />
 
         <div className="text-center">
-          <div className="text-[10px] font-bold text-amber-300 tracking-widest">COINS</div>
-          <div className="font-mono-num font-black text-2xl leading-none text-amber-400">
+          <div className="text-[11px] font-black text-amber-300 tracking-widest leading-none mb-1">
+            COINS
+          </div>
+          <div className="font-mono-num font-black text-3xl md:text-4xl leading-none text-amber-400">
             {String(hud.coins).padStart(2, '0')}
-            <span className="text-sm text-amber-200/65">/10</span>
+            <span className="text-lg md:text-xl text-amber-200/70">/10</span>
           </div>
-        </div>
-
-        <div className="w-px h-9 bg-white/15" />
-
-        <div className="text-right min-w-[74px]">
-          <div className="font-mono-num font-black text-3xl leading-none text-sky-300">
-            {Math.round(hud.speedKmh)}
-          </div>
-          <div className="text-[10px] font-bold text-slate-400 tracking-widest">km/h</div>
         </div>
       </div>
 

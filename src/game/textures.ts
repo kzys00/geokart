@@ -48,24 +48,29 @@ export function createAsphaltTextures(maxAniso = 8): RoadTextureBundle {
   ctx.fillStyle = gCenter;
   ctx.fillRect(0, 0, 512, 512);
 
-  // Very fine, calm mineral speckle (zero harsh noisy sparkle)
-  for (let i = 0; i < 2200; i++) {
-    const x = (i * 197) % 512;
+  // Very subtle matte tarmac grain (clean, zero harsh visual noise)
+  for (let i = 0; i < 650; i++) {
+    const x = (i * 211) % 512;
     const y = (i * 353) % 512;
-    const shade = 54 + ((i * 11) % 16);
+    const shade = 58 + ((i * 7) % 10);
     ctx.fillStyle = `rgb(${shade},${shade + 4},${shade + 10})`;
     ctx.fillRect(x, y, 2, 2);
   }
 
-  // Bold high-contrast white outer edge lines
+  // Bold high-contrast white outer shoulder lines
   ctx.fillStyle = '#ffffff';
-  ctx.fillRect(16, 0, 16, 512);
-  ctx.fillRect(480, 0, 16, 512);
+  ctx.fillRect(12, 0, 14, 512);
+  ctx.fillRect(486, 0, 14, 512);
 
-  // Clean dashed centerline
-  ctx.fillStyle = '#f1f5f9';
+  // Clean subtle multi-lane dashed lines for wide 21m track readability
+  ctx.fillStyle = 'rgba(241, 245, 249, 0.52)';
+  for (let y = 24; y < 512; y += 128) {
+    ctx.fillRect(132, y, 7, 62);
+    ctx.fillRect(373, y, 7, 62);
+  }
+  ctx.fillStyle = '#f8fafc';
   for (let y = 20; y < 512; y += 128) {
-    ctx.fillRect(249, y, 14, 72);
+    ctx.fillRect(250, y, 12, 74);
   }
 
   // Ultra-subtle bump map for flat clean look
@@ -310,6 +315,54 @@ export function createItemBoxTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+/** Hexagonal glossy shell carapace texture with crisp white/cream panel seams */
+export function createShellCarapaceTexture(kind: 'green_shell' | 'red_shell'): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(256, 256);
+  const grad = ctx.createRadialGradient(128, 96, 18, 128, 128, 150);
+  if (kind === 'red_shell') {
+    grad.addColorStop(0, '#ff8787');
+    grad.addColorStop(0.5, '#dc2626');
+    grad.addColorStop(1, '#7f1d1d');
+  } else {
+    grad.addColorStop(0, '#86efac');
+    grad.addColorStop(0.5, '#16a34a');
+    grad.addColorStop(1, '#14532d');
+  }
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Tiled hexagonal white seam pattern
+  const seamColor = kind === 'red_shell' ? '#fef08a' : '#f8fafc';
+  ctx.strokeStyle = seamColor;
+  ctx.lineWidth = 7;
+  ctx.lineJoin = 'round';
+  const r = 42;
+  const dx = r * 1.5;
+  const dy = r * Math.sqrt(3);
+  for (let row = -1; row < 5; row++) {
+    for (let col = -1; col < 6; col++) {
+      const cx = col * dx;
+      const cy = row * dy + (col % 2 === 0 ? 0 : dy * 0.5);
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = (i * Math.PI) / 3;
+        const px = cx + Math.cos(a) * r;
+        const py = cy + Math.sin(a) * r;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.stroke();
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  return tex;
+}
+
 /** Procedural city facade generator (glass curtain walls, stone, brick, machiya, terracotta, neon!) */
 export function createFacadeTexture(
   archStyle: CityArchStyle,
@@ -373,52 +426,46 @@ export function createFacadeTexture(
   ctx.fillStyle = wallColor;
   ctx.fillRect(0, 0, 256, 256);
 
-  // Subtle vertical pilasters / siding
-  ctx.fillStyle = isNight ? 'rgba(0,0,0,0.09)' : 'rgba(15,23,42,0.05)';
-  for (let x = 0; x < 256; x += 32) {
-    ctx.fillRect(x, 0, 3, 256);
+  // Clean semi-flat modern facade bands (reduced visual clutter so road stays #1)
+  ctx.fillStyle = isNight ? 'rgba(0,0,0,0.06)' : 'rgba(15,23,42,0.035)';
+  for (let x = 0; x < 256; x += 64) {
+    ctx.fillRect(x, 0, 2, 256);
   }
 
-  // Windows grid
-  const cols = kind === 'skyscraper' ? 8 : kind === 'commercial' ? 6 : 4;
-  const rows = kind === 'skyscraper' ? 12 : kind === 'commercial' ? 8 : 5;
+  // Calm rhythmic window grid
+  const cols = kind === 'skyscraper' ? 6 : kind === 'commercial' ? 4 : 3;
+  const rows = kind === 'skyscraper' ? 8 : kind === 'commercial' ? 5 : 4;
   const cw = 256 / cols;
   const ch = 256 / rows;
 
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
       const litRoll = ((r * 31 + c * 17 + variant * 13) % 100) / 100;
-      const isLit = isNight ? litRoll > 0.36 : isSunset ? litRoll > 0.62 : false;
+      const isLit = isNight ? litRoll > 0.5 : isSunset ? litRoll > 0.72 : false;
 
       if (kind === 'skyscraper') {
         ctx.fillStyle = isLit
-          ? litRoll > 0.8
+          ? litRoll > 0.86
             ? accentColor
             : '#fde68a'
           : isNight
-            ? '#0b1220'
-            : '#7ea6c9';
+            ? '#0f172a'
+            : '#8bb0cf';
       } else {
-        ctx.fillStyle = isLit ? '#fed7aa' : isNight ? '#111827' : '#859db3';
+        ctx.fillStyle = isLit ? '#fde68a' : isNight ? '#1e293b' : '#94adc2';
       }
-      const padX = Math.max(3, cw * 0.18);
-      const padY = Math.max(3, ch * 0.22);
+      const padX = Math.max(5, cw * 0.22);
+      const padY = Math.max(5, ch * 0.26);
       ctx.fillRect(c * cw + padX, r * ch + padY, cw - padX * 2, ch - padY * 2);
-
-      // Subtle window glass highlight
-      if (!isLit) {
-        ctx.fillStyle = isNight ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.28)';
-        ctx.fillRect(c * cw + padX, r * ch + padY, cw - padX * 2, Math.max(2, (ch - padY * 2) * 0.32));
-      }
     }
   }
 
-  // Commercial neon band near ground
+  // Subtle single accent plinth band for commercial blocks
   if (kind === 'commercial' && (archStyle === 'neon_glass' || archStyle === 'taipei_neon' || archStyle === 'asia_led' || archStyle === 'art_deco')) {
     ctx.fillStyle = accentColor;
-    ctx.fillRect(0, 212, 256, 12);
+    ctx.fillRect(0, 224, 256, 8);
     ctx.fillStyle = '#0f172a';
-    ctx.fillRect(0, 226, 256, 30);
+    ctx.fillRect(0, 234, 256, 22);
   }
 
   return finalizeTexture(canvas, 0.055, kind === 'skyscraper' ? 0.038 : 0.055, true, 4);

@@ -16,6 +16,7 @@ import {
   createInitialKarts,
   createTrackCoins,
   createTrackItemBoxes,
+  evaluateRocketStart,
   resolveKartCollisions,
   stepHazardsAndProjectiles,
   stepItemBoxesAndCoins,
@@ -109,7 +110,7 @@ export function RaceViewport({
     const skyColor =
       tod === 'night' ? city.skyNight : tod === 'sunset' ? city.skySunset : city.skyDay;
     scene.background = new THREE.Color(skyColor);
-    scene.fog = new THREE.FogExp2(skyColor, tod === 'night' ? 0.0022 : 0.0014);
+    scene.fog = new THREE.FogExp2(skyColor, tod === 'night' ? 0.0019 : 0.0012);
 
     // Upgrade #3: Natural telephoto-style FOV (48° baseline, <= 52° max on boost!)
     const camera = new THREE.PerspectiveCamera(
@@ -256,6 +257,8 @@ export function RaceViewport({
           target.boostTimer = msg.boostTimer;
           target.starTimer = msg.starTimer;
           target.spinTimer = msg.spinTimer;
+          if (msg.rocketState !== undefined) target.rocketState = msg.rocketState;
+          if (msg.rocketFxTimer !== undefined) target.rocketFxTimer = msg.rocketFxTimer;
           target.coins = msg.coins;
           target.lap = msg.lap;
           target.trackProgress = msg.trackProgress;
@@ -296,6 +299,8 @@ export function RaceViewport({
     // Countdown & loop state
     let countdownTimer = 3.0;
     let lastBeepSec = 4;
+    let rocketEarlyHold = 0;
+    let rocketWindowHold = 0;
     let elapsedMs = 0;
     let finalLapBannerTimer = 0;
     let finishedSent = false;
@@ -364,28 +369,63 @@ export function RaceViewport({
 
         if (countdownTimer > -0.75) {
           countdownTimer -= dt;
+        }
+
+        if (countdownTimer > 0) {
+          // Active countdown 3 -> 2 -> 1 (cars held on grid, rocket start timing tracked)
           const secCeil = Math.ceil(countdownTimer);
           if (secCeil >= 1 && secCeil <= 3 && secCeil < lastBeepSec) {
             lastBeepSec = secCeil;
             soundEngine.playCountdownBeep(false);
-          } else if (countdownTimer <= 0 && lastBeepSec !== 0) {
+          }
+          if (localInput.forward) {
+            if (countdownTimer > 1.35) {
+              // Holding too early (from "3" onward) builds false-start risk
+              rocketEarlyHold += dt;
+            } else {
+              // Sweet-spot window: shortly before "1" up to "GO!"
+              rocketWindowHold += dt;
+              localKart.rocketCharge = Math.min(1, rocketWindowHold / 0.55);
+            }
+          } else {
+            // Releasing throttle resets early false-start mistake & decays window charge
+            rocketEarlyHold = 0;
+            rocketWindowHold = Math.max(0, rocketWindowHold - dt * 1.4);
+            localKart.rocketCharge = Math.max(0, localKart.rocketCharge - dt * 1.2);
+          }
+          // Subtle rev puff if holding throttle during countdown
+          localKart.rocketState = rocketEarlyHold >= 0.9 ? 'stall' : 'none';
+        } else {
+          // Instant start on the very frame GO! triggers (zero post-0 freeze!)
+          if (lastBeepSec !== 0) {
             lastBeepSec = 0;
             soundEngine.playCountdownBeep(true);
-            // Trigger Rocket Start if holding throttle at right moment!
-            if (localKart.rocketCharge >= 0.45) {
-              localKart.boostTimer = 1.25;
-              localKart.boostStrength = 1.3;
+            const result = evaluateRocketStart(
+              rocketEarlyHold >= 0.75,
+              rocketWindowHold,
+              localInput.forward
+            );
+            if (result === 'boost') {
+              localKart.boostTimer = 1.55;
+              localKart.boostStrength = 1.38;
+              localKart.speed = Math.max(localKart.speed, 22);
               localKart.rocketTriggered = true;
-              soundEngine.playBoost(2);
+              localKart.rocketState = 'boost';
+              localKart.rocketFxTimer = 1.55;
+              soundEngine.playRocketStart();
+            } else if (result === 'stall') {
+              localKart.slowTimer = 1.0;
+              localKart.speed = 0;
+              localKart.rocketTriggered = false;
+              localKart.rocketState = 'stall';
+              localKart.rocketFxTimer = 1.05;
+              soundEngine.playStall();
+            } else {
+              localKart.rocketState = 'none';
+              localKart.rocketFxTimer = 0;
             }
           }
-          // Charge rocket start when holding throttle during last 1.8s
-          if (countdownTimer < 1.8 && countdownTimer > 0 && localInput.forward) {
-            localKart.rocketCharge = Math.min(1, localKart.rocketCharge + dt * 0.9);
-          } else if (!localInput.forward) {
-            localKart.rocketCharge = Math.max(0, localKart.rocketCharge - dt * 0.8);
-          }
-        } else {
+
           elapsedMs += dt * 1000;
           if (finalLapBannerTimer > 0) finalLapBannerTimer = Math.max(0, finalLapBannerTimer - dt);
 
@@ -512,7 +552,7 @@ export function RaceViewport({
 
         // Engine audio
         soundEngine.updateEngine(
-          Math.abs(localKart.speed) / 30,
+          Math.abs(localKart.speed) / 41,
           countdownTimer <= 0 && !pausedRef.current,
           localKart.drifting,
           localKart.driftTier
@@ -564,8 +604,44 @@ export function RaceViewport({
           const boostOn = k.boostTimer > 0 || k.starTimer > 0;
           rig.exhaustFlames.forEach((f) => {
             f.visible = boostOn;
-            if (boostOn) f.scale.setScalar(0.9 + Math.sin(tNow * 32) * 0.25);
+            if (boostOn) f.scale.setScalar(0.95 + Math.sin(tNow * 32) * 0.25);
           });
+
+          // Blue-to-orange rocket start flame/speedline particle stream
+          const showRocketBoost = k.rocketState === 'boost' || k.boostTimer > 0.2;
+          rig.boostParticles.visible = showRocketBoost;
+          if (showRocketBoost) {
+            const pAttr = rig.boostParticles.geometry.getAttribute('position') as THREE.BufferAttribute;
+            const arr = pAttr.array as Float32Array;
+            for (let i = 0; i < pAttr.count; i++) {
+              arr[i * 3 + 2] -= dt * 14;
+              if (arr[i * 3 + 2] < -5.2) {
+                const side = i % 2 === 0 ? -0.34 : 0.34;
+                arr[i * 3] = side + (Math.random() - 0.5) * 0.36;
+                arr[i * 3 + 1] = 0.52 + Math.random() * 0.45;
+                arr[i * 3 + 2] = -1.3;
+              }
+            }
+            pAttr.needsUpdate = true;
+          }
+
+          // Grey smoke puffs on false start / engine stall
+          const showStallSmoke = k.rocketState === 'stall';
+          rig.stallSmoke.visible = showStallSmoke;
+          if (showStallSmoke) {
+            const sAttr = rig.stallSmoke.geometry.getAttribute('position') as THREE.BufferAttribute;
+            const arr = sAttr.array as Float32Array;
+            for (let i = 0; i < sAttr.count; i++) {
+              arr[i * 3 + 1] += dt * 1.9;
+              arr[i * 3 + 2] -= dt * 2.1;
+              if (arr[i * 3 + 1] > 2.4) {
+                arr[i * 3] = (Math.random() - 0.5) * 0.95;
+                arr[i * 3 + 1] = 0.55;
+                arr[i * 3 + 2] = -1.15 - Math.random() * 0.4;
+              }
+            }
+            sAttr.needsUpdate = true;
+          }
 
           // Drift sparks color: Blue -> Orange -> Purple!
           rig.driftSparks.visible = k.drifting && k.driftTier > 0;
@@ -585,14 +661,33 @@ export function RaceViewport({
           }
         }
 
-        // Animate item boxes & coins
+        // Animate crystal item boxes (counter-rotating inner 3D golden ? + twinkling sparkles!)
         for (const b of boxes) {
           const m = boxMeshes.get(b.id);
           if (!m) continue;
           m.visible = b.respawnTimer <= 0;
           if (m.visible) {
-            m.rotation.y = tNow * 1.8;
-            m.position.y = b.y + Math.sin(tNow * 3 + b.x) * 0.25;
+            m.position.y = b.y + Math.sin(tNow * 3 + b.x) * 0.24;
+            const ud = m.userData as {
+              outerBox?: THREE.Mesh;
+              edgeCage?: THREE.LineSegments;
+              qMark?: THREE.Group;
+              particles?: THREE.Points;
+            };
+            if (ud.outerBox && ud.edgeCage) {
+              ud.outerBox.rotation.y = tNow * 1.4;
+              ud.outerBox.rotation.x = 0.35 + Math.sin(tNow * 1.1) * 0.2;
+              ud.edgeCage.rotation.copy(ud.outerBox.rotation);
+            } else {
+              m.rotation.y = tNow * 1.8;
+            }
+            if (ud.qMark) {
+              ud.qMark.rotation.y = -tNow * 2.8;
+            }
+            if (ud.particles) {
+              ud.particles.rotation.y = tNow * 2.1;
+              ud.particles.rotation.z = Math.sin(tNow * 1.7) * 0.25;
+            }
           }
         }
         for (const c of coins) {
@@ -607,12 +702,12 @@ export function RaceViewport({
           const pm = projectileMeshes.get(p.id);
           if (pm) {
             pm.position.set(p.x, p.y, p.z);
-            pm.rotation.y = p.rotationY;
+            pm.rotation.y = p.rotationY + tNow * 10;
           }
         }
 
         // Natural Telephoto Chase Camera (FOV 46°–52° strictly!) + Elevated Stable Angle
-        const spdRatio = Math.min(1, Math.max(0, localKart.speed / 36));
+        const spdRatio = Math.min(1, Math.max(0, localKart.speed / 46));
         const targetFov = 46 + spdRatio * 3.5 + (localKart.boostTimer > 0 || localKart.starTimer > 0 ? 2.5 : 0);
         camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 5);
         camera.updateProjectionMatrix();
@@ -650,6 +745,8 @@ export function RaceViewport({
             boostTimer: localKart.boostTimer,
             starTimer: localKart.starTimer,
             spinTimer: localKart.spinTimer,
+            rocketState: localKart.rocketState,
+            rocketFxTimer: localKart.rocketFxTimer,
             coins: localKart.coins,
             lap: localKart.lap,
             trackProgress: localKart.trackProgress,
@@ -700,6 +797,7 @@ export function RaceViewport({
             boostActive: localKart.boostTimer > 0,
             starActive: localKart.starTimer > 0,
             spinActive: localKart.spinTimer > 0,
+            rocketState: localKart.rocketState,
             gliding: localKart.gliding,
             driftTier: localKart.driftTier,
             wrongWay: localKart.wrongWay,

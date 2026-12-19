@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { Users, Play, LogIn, Volume2, VolumeX, Settings } from 'lucide-react';
+import { Users, Play, LogIn, Volume2, VolumeX, Settings, ImagePlus, RotateCcw } from 'lucide-react';
 import { buildKartMesh } from '../game/models';
 import { createGlobeWireframeTexture } from '../game/textures';
 import { normalizeRoomCode } from '../net/peerManager';
 import type { ChassisId, GliderId, TireId } from '../game/types';
+
+const CUSTOM_LOGO_STORAGE_KEY = 'geo_kart_world_custom_logo_v1';
+const ATTACHED_LOGO_SRC = '/assets/aistudio/______________45cc91b8.png';
 
 interface TitleMenuProps {
   playerName: string;
@@ -39,8 +42,49 @@ export function TitleMenu({
   connecting,
 }: TitleMenuProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
+  const logoFileRef = useRef<HTMLInputElement | null>(null);
   const [joinMode, setJoinMode] = useState(false);
   const [codeInput, setCodeInput] = useState('');
+  const [customLogoUrl, setCustomLogoUrl] = useState<string | null>(() => {
+    try {
+      return window.localStorage.getItem(CUSTOM_LOGO_STORAGE_KEY);
+    } catch {
+      return null;
+    }
+  });
+  const [logoFailed, setLogoFailed] = useState(false);
+  const [useSvgLogo, setUseSvgLogo] = useState(false);
+
+  const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setCustomLogoUrl(reader.result);
+        setLogoFailed(false);
+        setUseSvgLogo(false);
+        try {
+          window.localStorage.setItem(CUSTOM_LOGO_STORAGE_KEY, reader.result);
+        } catch {
+          // ignore storage quota errors
+        }
+      }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
+  const handleResetLogo = () => {
+    setCustomLogoUrl(null);
+    setLogoFailed(false);
+    setUseSvgLogo(false);
+    try {
+      window.localStorage.removeItem(CUSTOM_LOGO_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+  };
 
   // Live 3D Demo Background: Neon wireframe globe + racing kart cruising on loop track
   useEffect(() => {
@@ -242,70 +286,96 @@ export function TitleMenu({
       {/* Main Title Overlay */}
       <div className="relative z-10 flex flex-col justify-between w-full h-full p-8 md:p-12 pointer-events-none">
         {/* Top / Center Logo Lockup */}
-        <div className="flex flex-col items-start max-w-2xl mt-2 md:mt-6">
-          {/* Custom inline SVG metallic checkered logo */}
-          <svg
-            viewBox="0 0 640 165"
-            className="w-full max-w-[540px] h-auto drop-shadow-[0_10px_28px_rgba(0,0,0,0.85)]"
-            aria-label="GEO KART WORLD"
-          >
-            <defs>
-              <linearGradient id="metalText" x1="0%" y1="0%" x2="0%" y2="100%">
-                <stop offset="0%" stopColor="#ffffff" />
-                <stop offset="45%" stopColor="#dbeafe" />
-                <stop offset="100%" stopColor="#64748b" />
-              </linearGradient>
-              <linearGradient id="worldGoldCyan" x1="0%" y1="0%" x2="100%" y2="0%">
-                <stop offset="0%" stopColor="#00e5ff" />
-                <stop offset="50%" stopColor="#fde047" />
-                <stop offset="100%" stopColor="#f59e0b" />
-              </linearGradient>
-            </defs>
-            {/* Checkered speed flag accent strip */}
-            <g transform="translate(8, 12) skewX(-18)">
-              <rect x="0" y="0" width="24" height="14" fill="#ffffff" />
-              <rect x="24" y="0" width="24" height="14" fill="#0f172a" />
-              <rect x="48" y="0" width="24" height="14" fill="#ffffff" />
-              <rect x="72" y="0" width="24" height="14" fill="#0f172a" />
-              <rect x="96" y="0" width="24" height="14" fill="#38bdf8" />
-              <rect x="120" y="0" width="120" height="14" fill="#facc15" />
-            </g>
-            <text
-              x="12"
-              y="98"
-              fontFamily="Impact, Arial Black, sans-serif"
-              fontSize="88"
-              fontStyle="italic"
-              fontWeight="900"
-              fill="url(#metalText)"
-              stroke="#091124"
-              strokeWidth="12"
-              paintOrder="stroke"
-            >
-              GEO KART
-            </text>
-            {/* Glowing globe emblem beside WORLD */}
-            <g transform="translate(36, 134)">
-              <circle r="22" fill="#0369a1" stroke="#fde047" strokeWidth="4" />
-              <ellipse rx="10" ry="22" fill="none" stroke="#7dd3fc" strokeWidth="2.5" />
-              <line x1="-22" y1="0" x2="22" y2="0" stroke="#7dd3fc" strokeWidth="2.5" />
-            </g>
-            <text
-              x="76"
-              y="153"
-              fontFamily="Impact, Arial Black, sans-serif"
-              fontSize="58"
-              fontStyle="italic"
-              fontWeight="900"
-              letterSpacing="6"
-              fill="url(#worldGoldCyan)"
-              stroke="#091124"
-              strokeWidth="10"
-              paintOrder="stroke"
-            >
-              WORLD
-            </text>
-          </svg>
+        <div className="flex flex-col items-start max-w-2xl mt-2 md:mt-4">
+          <div className="relative w-full max-w-[540px] gkw-logo-float">
+            {!useSvgLogo && !logoFailed ? (
+              <div className="relative overflow-hidden p-1.5">
+                <img
+                  src={customLogoUrl || ATTACHED_LOGO_SRC}
+                  alt="GEO KART WORLD"
+                  referrerPolicy="no-referrer"
+                  onError={() => setLogoFailed(true)}
+                  className="w-full h-auto block drop-shadow-[0_12px_28px_rgba(0,0,0,0.85)] select-none"
+                />
+              </div>
+            ) : (
+              /* Ultra-deluxe SVG + CSS animated 3D metallic logo with globe ring & racing stripes */
+              <svg
+                viewBox="0 0 640 175"
+                className="w-full h-auto drop-shadow-[0_12px_28px_rgba(0,0,0,0.88)]"
+                aria-label="GEO KART WORLD"
+              >
+                <defs>
+                  <linearGradient id="metalText" x1="0%" y1="0%" x2="0%" y2="100%">
+                    <stop offset="0%" stopColor="#ffffff" />
+                    <stop offset="48%" stopColor="#dbeafe" />
+                    <stop offset="52%" stopColor="#94a3b8" />
+                    <stop offset="100%" stopColor="#ffffff" />
+                  </linearGradient>
+                  <linearGradient id="worldGoldCyan" x1="0%" y1="0%" x2="100%" y2="0%">
+                    <stop offset="0%" stopColor="#00e5ff" />
+                    <stop offset="48%" stopColor="#fde047" />
+                    <stop offset="100%" stopColor="#fb923c" />
+                  </linearGradient>
+                </defs>
+                {/* Orbiting golden ring behind globe & text */}
+                <ellipse
+                  cx="320"
+                  cy="92"
+                  rx="290"
+                  ry="42"
+                  fill="none"
+                  stroke="#38bdf8"
+                  strokeWidth="6"
+                  strokeOpacity="0.48"
+                  transform="rotate(-7 320 92)"
+                />
+                {/* Racing stripe & checkered accent */}
+                <g transform="translate(10, 12) skewX(-18)">
+                  <rect x="0" y="0" width="24" height="14" fill="#ffffff" />
+                  <rect x="24" y="0" width="24" height="14" fill="#0f172a" />
+                  <rect x="48" y="0" width="24" height="14" fill="#ffffff" />
+                  <rect x="72" y="0" width="24" height="14" fill="#0f172a" />
+                  <rect x="96" y="0" width="38" height="14" fill="#38bdf8" />
+                  <rect x="134" y="0" width="140" height="14" fill="#facc15" />
+                </g>
+                <text
+                  x="16"
+                  y="100"
+                  fontFamily="Impact, Arial Black, sans-serif"
+                  fontSize="88"
+                  fontStyle="italic"
+                  fontWeight="900"
+                  fill="url(#metalText)"
+                  stroke="#091124"
+                  strokeWidth="14"
+                  paintOrder="stroke"
+                >
+                  GEO KART
+                </text>
+                <g transform="translate(42, 138)">
+                  <circle r="24" fill="#0369a1" stroke="#fde047" strokeWidth="4" />
+                  <ellipse rx="11" ry="24" fill="none" stroke="#7dd3fc" strokeWidth="2.5" />
+                  <line x1="-24" y1="0" x2="24" y2="0" stroke="#7dd3fc" strokeWidth="2.5" />
+                </g>
+                <text
+                  x="84"
+                  y="158"
+                  fontFamily="Impact, Arial Black, sans-serif"
+                  fontSize="62"
+                  fontStyle="italic"
+                  fontWeight="900"
+                  letterSpacing="6"
+                  fill="url(#worldGoldCyan)"
+                  stroke="#091124"
+                  strokeWidth="12"
+                  paintOrder="stroke"
+                >
+                  WORLD
+                </text>
+              </svg>
+            )}
+          </div>
 
           <p className="mt-2 text-sm md:text-base font-bold text-sky-200/90 tracking-wide">
             世界20都市・全60コースの実在道路を駆け抜ける3Dオンライン対戦レース
@@ -397,9 +467,47 @@ export function TitleMenu({
           )}
         </div>
 
-        {/* Single flat bottom control hint */}
-        <div className="absolute bottom-5 right-8 hidden md:block text-xs font-semibold text-slate-300/80 tracking-wide">
-          WASD / 矢印 運転 · Shift ドリフト · Space アイテム · Esc ポーズ
+        {/* Bottom-right compact Logo Swap Control + Controls hint */}
+        <div className="pointer-events-auto absolute bottom-5 right-6 flex flex-col items-end gap-2">
+          <div className="flex items-center gap-1.5">
+            <input
+              ref={logoFileRef}
+              type="file"
+              accept="image/*"
+              onChange={handleLogoUpload}
+              className="hidden"
+              aria-label="ロゴ画像を選択"
+            />
+            <button
+              type="button"
+              onClick={() => logoFileRef.current?.click()}
+              className="px-2.5 py-1.5 rounded-md bg-slate-950/75 hover:bg-slate-800 border border-white/20 text-[11px] font-bold text-slate-200 flex items-center gap-1.5 cursor-pointer"
+            >
+              <ImagePlus className="w-3.5 h-3.5 text-sky-400" />
+              ロゴ画像を変更
+            </button>
+            <button
+              type="button"
+              onClick={() => setUseSvgLogo((v) => !v)}
+              className="px-2.5 py-1.5 rounded-md bg-slate-950/75 hover:bg-slate-800 border border-white/20 text-[11px] font-bold text-slate-300 cursor-pointer"
+            >
+              {useSvgLogo ? '画像ロゴ' : 'SVGロゴ'}
+            </button>
+            {customLogoUrl && (
+              <button
+                type="button"
+                onClick={handleResetLogo}
+                aria-label="標準ロゴに戻す"
+                className="px-2 py-1.5 rounded-md bg-slate-950/75 hover:bg-slate-800 border border-white/20 text-[11px] font-bold text-amber-300 flex items-center gap-1 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                戻す
+              </button>
+            )}
+          </div>
+          <div className="hidden md:block text-xs font-semibold text-slate-300/80 tracking-wide">
+            WASD / 矢印 運転 · Shift ドリフト · Space アイテム · Esc ポーズ
+          </div>
         </div>
       </div>
     </div>

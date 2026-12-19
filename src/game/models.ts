@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { getChassis, getGlider, getTire } from './catalog';
+import { minDistToTrackCenterline } from './geoEngine';
 import {
   createAsphaltTextures,
   createBoostPadTexture,
@@ -11,6 +12,7 @@ import {
   createFacadeTexture,
   createGroundTexture,
   createItemBoxTexture,
+  createShellCarapaceTexture,
   createStartBannerTexture,
   createTireTreadBumpTexture,
 } from './textures';
@@ -35,6 +37,8 @@ export interface KartMeshRig {
   driverArmR: THREE.Group;
   scarf: THREE.Mesh;
   exhaustFlames: THREE.Mesh[];
+  boostParticles: THREE.Points;
+  stallSmoke: THREE.Points;
   taillightMats: THREE.MeshStandardMaterial[];
   gliderGroup: THREE.Group;
   starHalo: THREE.Mesh;
@@ -335,6 +339,65 @@ export function buildKartMesh(
     exhaustFlames.push(flame);
   }
 
+  // Blue-to-orange rocket boost flame/speedline particle stream behind exhausts
+  const boostCount = 44;
+  const boostPos = new Float32Array(boostCount * 3);
+  const boostCol = new Float32Array(boostCount * 3);
+  for (let i = 0; i < boostCount; i++) {
+    const side = i % 2 === 0 ? -0.34 : 0.34;
+    const t = i / boostCount;
+    boostPos[i * 3] = side + (Math.random() - 0.5) * 0.42;
+    boostPos[i * 3 + 1] = 0.55 + Math.random() * 0.55;
+    boostPos[i * 3 + 2] = -1.35 - t * 3.8;
+    // Blue core -> cyan -> bright orange tail
+    const r = t < 0.4 ? 0.22 + t * 1.4 : 1.0;
+    const g = t < 0.4 ? 0.78 : Math.max(0.28, 0.92 - t * 0.65);
+    const b = t < 0.45 ? 1.0 : Math.max(0.08, 1.0 - (t - 0.45) * 1.9);
+    boostCol[i * 3] = r;
+    boostCol[i * 3 + 1] = g;
+    boostCol[i * 3 + 2] = b;
+  }
+  const boostGeo = new THREE.BufferGeometry();
+  boostGeo.setAttribute('position', new THREE.BufferAttribute(boostPos, 3));
+  boostGeo.setAttribute('color', new THREE.BufferAttribute(boostCol, 3));
+  const boostParticles = new THREE.Points(
+    boostGeo,
+    new THREE.PointsMaterial({
+      size: 0.42,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+  );
+  boostParticles.visible = false;
+  root.add(boostParticles);
+
+  // Soft grey smoke puff particles for false start / engine stall
+  const smokeCount = 26;
+  const smokePos = new Float32Array(smokeCount * 3);
+  for (let i = 0; i < smokeCount; i++) {
+    const t = i / smokeCount;
+    smokePos[i * 3] = (Math.random() - 0.5) * 1.1;
+    smokePos[i * 3 + 1] = 0.55 + t * 1.25;
+    smokePos[i * 3 + 2] = -1.2 - t * 2.2;
+  }
+  const smokeGeo = new THREE.BufferGeometry();
+  smokeGeo.setAttribute('position', new THREE.BufferAttribute(smokePos, 3));
+  const stallSmoke = new THREE.Points(
+    smokeGeo,
+    new THREE.PointsMaterial({
+      color: 0x94a3b8,
+      size: 0.68,
+      transparent: true,
+      opacity: 0.68,
+      depthWrite: false,
+    })
+  );
+  stallSmoke.visible = false;
+  root.add(stallSmoke);
+
   // Rear aero spoiler wing
   const wingW = chassisId === 'hyper_f1' ? 1.76 : 1.48;
   const wingBlade = new THREE.Mesh(new THREE.BoxGeometry(wingW, 0.08, 0.34), accentMat);
@@ -619,6 +682,8 @@ export function buildKartMesh(
     driverArmR,
     scarf,
     exhaustFlames,
+    boostParticles,
+    stallSmoke,
     taillightMats,
     gliderGroup,
     starHalo,
@@ -627,7 +692,7 @@ export function buildKartMesh(
     sparkMats,
     dispose: () => {
       root.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) {
+        if (obj instanceof THREE.Mesh || obj instanceof THREE.Points) {
           obj.geometry.dispose();
           const m = obj.material;
           if (Array.isArray(m)) m.forEach((x) => x.dispose());
@@ -638,30 +703,85 @@ export function buildKartMesh(
   };
 }
 
-/** Rainbow iridescent faceted `?` Item Box */
+/** Semi-transparent iridescent rainbow crystal Item Box with inner rotating 3D golden `?` & sparkle particles */
 export function createItemBoxMesh(): THREE.Group {
   const group = new THREE.Group();
   const tex = createItemBoxTexture();
-  const box = new THREE.Mesh(
-    new THREE.BoxGeometry(1.38, 1.38, 1.38),
-    new THREE.MeshStandardMaterial({
+
+  // Outer translucent crystal cube
+  const outerBox = new THREE.Mesh(
+    new THREE.BoxGeometry(1.48, 1.48, 1.48),
+    new THREE.MeshPhysicalMaterial({
       map: tex,
       transparent: true,
-      opacity: 0.92,
-      roughness: 0.25,
-      metalness: 0.12,
+      opacity: 0.56,
+      roughness: 0.12,
+      metalness: 0.15,
+      reflectivity: 0.9,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.1,
       emissive: 0x38bdf8,
-      emissiveIntensity: 0.22,
+      emissiveIntensity: 0.25,
+      depthWrite: false,
     })
   );
-  box.rotation.set(0.35, 0.78, 0.2);
-  group.add(box);
+  outerBox.rotation.set(0.35, 0.78, 0.2);
+  group.add(outerBox);
 
-  const glow = new THREE.Mesh(
-    new THREE.OctahedronGeometry(0.95, 0),
-    new THREE.MeshBasicMaterial({ color: 0xfde047, wireframe: true, transparent: true, opacity: 0.38 })
+  // Subtle glowing prismatic wireframe bevel cage
+  const edgeCage = new THREE.LineSegments(
+    new THREE.EdgesGeometry(new THREE.BoxGeometry(1.52, 1.52, 1.52)),
+    new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.75 })
   );
-  group.add(glow);
+  edgeCage.rotation.copy(outerBox.rotation);
+  group.add(edgeCage);
+
+  // Inner 3D golden `?` mark built cleanly from extruded curve & dot!
+  const qGroup = new THREE.Group();
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: 0xfde047,
+    emissive: 0xf59e0b,
+    emissiveIntensity: 0.55,
+    metalness: 0.72,
+    roughness: 0.2,
+  });
+  const qCurve = new THREE.TorusGeometry(0.24, 0.085, 8, 16, Math.PI * 1.4);
+  const qTop = new THREE.Mesh(qCurve, goldMat);
+  qTop.position.set(0, 0.18, 0);
+  qTop.rotation.z = -Math.PI * 0.15;
+  const qStem = new THREE.Mesh(new THREE.CylinderGeometry(0.082, 0.072, 0.28, 10), goldMat);
+  qStem.position.set(0.02, -0.06, 0);
+  const qDot = new THREE.Mesh(new THREE.SphereGeometry(0.105, 10, 10), goldMat);
+  qDot.position.set(0.02, -0.34, 0);
+  qGroup.add(qTop, qStem, qDot);
+  group.add(qGroup);
+
+  // Orbiting light sparkle particles around the crystal
+  const sparkCount = 12;
+  const sparkPos = new Float32Array(sparkCount * 3);
+  for (let i = 0; i < sparkCount; i++) {
+    const a = (i / sparkCount) * Math.PI * 2;
+    const rad = 1.05 + (i % 3) * 0.16;
+    sparkPos[i * 3] = Math.cos(a) * rad;
+    sparkPos[i * 3 + 1] = ((i % 5) - 2) * 0.34;
+    sparkPos[i * 3 + 2] = Math.sin(a) * rad;
+  }
+  const sparkGeo = new THREE.BufferGeometry();
+  sparkGeo.setAttribute('position', new THREE.BufferAttribute(sparkPos, 3));
+  const particles = new THREE.Points(
+    sparkGeo,
+    new THREE.PointsMaterial({
+      color: 0xfff8c5,
+      size: 0.22,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+  );
+  group.add(particles);
+
+  group.userData = { outerBox, edgeCage, qMark: qGroup, particles };
   return group;
 }
 
@@ -683,40 +803,176 @@ export function createCoinMesh(): THREE.Group {
   return group;
 }
 
-/** 3D Banana hazard */
-export function createBananaMesh(): THREE.Group {
+/** Glossy red Dash Mushroom 3D model */
+export function createMushroomMesh(): THREE.Group {
   const g = new THREE.Group();
-  const mat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.5 });
-  const body = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.16, 8, 14, Math.PI * 1.1), mat);
-  body.rotation.z = -Math.PI * 0.1;
-  body.position.y = 0.42;
-  g.add(body);
-  const tip = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.06, 0.08, 0.18, 6),
-    new THREE.MeshStandardMaterial({ color: 0x713f12, roughness: 0.8 })
+  const capMat = new THREE.MeshStandardMaterial({
+    color: 0xef233c,
+    roughness: 0.2,
+    metalness: 0.08,
+  });
+  const spotMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.35 });
+  const stemMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.55 });
+  const eyeMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.2 });
+
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 0.45, 14), stemMat);
+  stem.position.y = 0.22;
+  g.add(stem);
+
+  const cap = new THREE.Mesh(
+    new THREE.SphereGeometry(0.58, 18, 14, 0, Math.PI * 2, 0, Math.PI * 0.62),
+    capMat
   );
-  tip.position.set(0.4, 0.75, 0);
-  g.add(tip);
+  cap.position.y = 0.42;
+  cap.scale.set(1.06, 0.85, 1.06);
+  g.add(cap);
+
+  for (const [sx, sy, sz, sr] of [
+    [0, 0.82, 0.26, 0.19],
+    [-0.4, 0.6, 0.24, 0.15],
+    [0.4, 0.6, 0.24, 0.15],
+    [0, 0.72, -0.34, 0.18],
+  ]) {
+    const spot = new THREE.Mesh(new THREE.SphereGeometry(sr, 10, 8), spotMat);
+    spot.position.set(sx, sy, sz);
+    g.add(spot);
+  }
+  for (const ex of [-0.11, 0.11]) {
+    const eye = new THREE.Mesh(new THREE.CapsuleGeometry(0.036, 0.11, 4, 6), eyeMat);
+    eye.position.set(ex, 0.24, 0.31);
+    g.add(eye);
+  }
   return g;
 }
 
-/** 3D Green / Red Shell projectile */
+/** Thick beveled golden Star 3D model */
+export function createStarMesh(): THREE.Group {
+  const g = new THREE.Group();
+  const shape = new THREE.Shape();
+  for (let i = 0; i < 10; i++) {
+    const r = i % 2 === 0 ? 0.56 : 0.25;
+    const a = (i * Math.PI) / 5 + Math.PI / 2;
+    const x = Math.cos(a) * r;
+    const y = Math.sin(a) * r;
+    if (i === 0) shape.moveTo(x, y);
+    else shape.lineTo(x, y);
+  }
+  shape.closePath();
+
+  const starGeo = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.22,
+    bevelEnabled: true,
+    bevelThickness: 0.08,
+    bevelSize: 0.05,
+    bevelSegments: 2,
+  });
+  starGeo.center();
+  const starMat = new THREE.MeshStandardMaterial({
+    color: 0xfde047,
+    emissive: 0xf59e0b,
+    emissiveIntensity: 0.55,
+    metalness: 0.72,
+    roughness: 0.18,
+  });
+  g.add(new THREE.Mesh(starGeo, starMat));
+
+  const eyeMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.2 });
+  for (const ex of [-0.11, 0.11]) {
+    const eye = new THREE.Mesh(new THREE.CapsuleGeometry(0.04, 0.14, 4, 6), eyeMat);
+    eye.position.set(ex, 0.02, 0.19);
+    g.add(eye);
+  }
+  return g;
+}
+
+/** Sculpted curved 3D Banana peel hazard with flared petals, woody stem & cheeky eyes */
+export function createBananaMesh(): THREE.Group {
+  const g = new THREE.Group();
+  const peelMat = new THREE.MeshStandardMaterial({
+    color: 0xfacc15,
+    roughness: 0.34,
+    metalness: 0.04,
+  });
+  const innerMat = new THREE.MeshStandardMaterial({ color: 0xfef9c3, roughness: 0.6 });
+  const stemMat = new THREE.MeshStandardMaterial({ color: 0x713f12, roughness: 0.88 });
+  const eyeMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.25 });
+
+  // Central upright cone core
+  const core = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.28, 0.78, 12), peelMat);
+  core.position.y = 0.54;
+  g.add(core);
+
+  // 4 flared curved banana peel petals!
+  for (let i = 0; i < 4; i++) {
+    const ang = (i / 4) * Math.PI * 2 + Math.PI * 0.25;
+    const curve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0.58, 0),
+      new THREE.Vector3(Math.cos(ang) * 0.24, 0.42, Math.sin(ang) * 0.24),
+      new THREE.Vector3(Math.cos(ang) * 0.48, 0.14, Math.sin(ang) * 0.48),
+      new THREE.Vector3(Math.cos(ang) * 0.58, 0.09, Math.sin(ang) * 0.58),
+    ]);
+    const petal = new THREE.Mesh(new THREE.TubeGeometry(curve, 10, 0.115, 7, false), peelMat);
+    petal.scale.set(1, 0.72, 1);
+    g.add(petal);
+  }
+
+  // Pale underside base cushion
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.36, 0.1, 12), innerMat);
+  base.position.y = 0.06;
+  g.add(base);
+
+  // Woody top stem curving slightly
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.095, 0.26, 7), stemMat);
+  stem.position.set(0.04, 1.0, 0);
+  stem.rotation.z = -0.24;
+  g.add(stem);
+
+  // Cute tiny eyes on the front face
+  for (const ex of [-0.07, 0.07]) {
+    const eye = new THREE.Mesh(new THREE.CapsuleGeometry(0.025, 0.075, 4, 6), eyeMat);
+    eye.position.set(ex, 0.65, 0.18);
+    g.add(eye);
+  }
+  return g;
+}
+
+/** High-precision hexagonal-paneled Green / Red Shell projectile with thick white rim */
 export function createShellMesh(kind: 'green_shell' | 'red_shell'): THREE.Group {
   const g = new THREE.Group();
-  const hex = kind === 'red_shell' ? 0xef4444 : 0x22c55e;
+  const carapaceTex = createShellCarapaceTexture(kind);
+
   const dome = new THREE.Mesh(
-    new THREE.SphereGeometry(0.58, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.62),
-    new THREE.MeshStandardMaterial({ color: hex, roughness: 0.32, metalness: 0.15 })
+    new THREE.SphereGeometry(0.62, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.58),
+    new THREE.MeshPhysicalMaterial({
+      map: carapaceTex,
+      roughness: 0.18,
+      metalness: 0.12,
+      clearcoat: 0.85,
+      clearcoatRoughness: 0.12,
+    })
   );
   dome.position.y = 0.24;
+  dome.scale.set(1, 0.86, 1.05);
   g.add(dome);
+
+  // Sculpted thick white rim flange
   const rim = new THREE.Mesh(
-    new THREE.TorusGeometry(0.55, 0.1, 8, 18),
-    new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.55 })
+    new THREE.TorusGeometry(0.6, 0.115, 10, 24),
+    new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.38, metalness: 0.05 })
   );
   rim.rotation.x = Math.PI / 2;
-  rim.position.y = 0.22;
+  rim.scale.set(1, 1.05, 0.9);
+  rim.position.y = 0.24;
   g.add(rim);
+
+  // Cream underbelly disk
+  const belly = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.56, 0.44, 0.18, 20),
+    new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.65 })
+  );
+  belly.position.y = 0.11;
+  g.add(belly);
+
   return g;
 }
 
@@ -1338,7 +1594,7 @@ export function buildTrackWorldMesh(
     )
   );
   ground.rotation.x = -Math.PI / 2;
-  ground.position.y = -2.2;
+  ground.position.y = -0.35;
   ground.receiveShadow = true;
   group.add(ground);
 
@@ -1382,7 +1638,7 @@ export function buildTrackWorldMesh(
     curbPosR.push(rx, p.y + 0.04, rz, crx, p.y + 0.14, crz);
     curbUV.push(0, accumDist / 3.8, 1, accumDist / 3.8);
 
-    skirtPos.push(clx, p.y + 0.12, clz, clx, -2.5, clz, crx, p.y + 0.12, crz, crx, -2.5, crz);
+    skirtPos.push(clx, p.y + 0.12, clz, clx, -0.5, clz, crx, p.y + 0.12, crz, crx, -0.5, crz);
 
     if (i < n) {
       const b = i * 2;
@@ -1601,7 +1857,7 @@ export function buildTrackWorldMesh(
   for (const wa of track.waterAreas) {
     if (wa.polygon.length < 2) continue;
     if (wa.isLine) {
-      const wPts = wa.polygon.map((p) => new THREE.Vector3(p.x, -1.35, p.z));
+      const wPts = wa.polygon.map((p) => new THREE.Vector3(p.x, -0.18, p.z));
       const wCurve = new THREE.CatmullRomCurve3(wPts, false);
       const ribbon = new THREE.Mesh(
         trackGeo(new THREE.TubeGeometry(wCurve, 40, (wa.width ?? 22) * 0.5, 4, false)),
@@ -1619,7 +1875,7 @@ export function buildTrackWorldMesh(
       const wg = trackGeo(new THREE.ShapeGeometry(shape));
       wg.rotateX(-Math.PI / 2);
       const wm = new THREE.Mesh(wg, waterMat);
-      wm.position.y = -1.25;
+      wm.position.y = -0.16;
       group.add(wm);
     }
   }
@@ -1628,7 +1884,7 @@ export function buildTrackWorldMesh(
   const crossMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x4b5563, roughness: 0.94, side: THREE.DoubleSide }));
   for (const cr of track.crossRoads) {
     if (cr.points.length < 2) continue;
-    const cPts = cr.points.map((p) => new THREE.Vector3(p.x, -1.9, p.z));
+    const cPts = cr.points.map((p) => new THREE.Vector3(p.x, -0.22, p.z));
     const cCurve = new THREE.CatmullRomCurve3(cPts, false);
     const tube = new THREE.Mesh(trackGeo(new THREE.TubeGeometry(cCurve, 12, cr.width * 0.45, 4, false)), crossMat);
     tube.scale.set(1, 0.05, 1);
@@ -1648,7 +1904,7 @@ export function buildTrackWorldMesh(
     const pg = trackGeo(new THREE.ShapeGeometry(shape));
     pg.rotateX(-Math.PI / 2);
     const pm = new THREE.Mesh(pg, parkMat);
-    pm.position.y = -1.75;
+    pm.position.y = -0.24;
     group.add(pm);
   }
 
@@ -1666,7 +1922,7 @@ export function buildTrackWorldMesh(
       const lg = trackGeo(new THREE.ShapeGeometry(shape));
       lg.rotateX(-Math.PI / 2);
       const mesh = new THREE.Mesh(lg, lm.kind === 'castle' ? parkMat : plazaMat);
-      mesh.position.y = -1.6;
+      mesh.position.y = -0.2;
       group.add(mesh);
     }
   }
@@ -1731,23 +1987,21 @@ export function buildTrackWorldMesh(
     cz /= b.polygon.length;
 
     if (b.kind === 'skyscraper' && b.hasHelipad) {
-      const ac = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(4.5, 2.2, 4.5)), roofMat);
-      ac.position.set(cx, b.baseY + b.height + 1.1, cz);
-      const beacon = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.6, 6, 6)), beaconMat);
-      beacon.position.set(cx, b.baseY + b.height + 3.0, cz);
-      const pad = new THREE.Mesh(trackGeo(new THREE.RingGeometry(2.6, 3.3, 14)), heliMat);
+      const pad = new THREE.Mesh(trackGeo(new THREE.RingGeometry(2.6, 3.2, 14)), heliMat);
       pad.rotation.x = -Math.PI / 2;
       pad.position.set(cx, b.baseY + b.height + 0.12, cz);
-      group.add(ac, beacon, pad);
-    } else if (b.kind === 'commercial' && b.hasNeonSign) {
-      const sign = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(7.2, 1.4, 0.5)), neonMat);
-      sign.position.set(cx, b.baseY + 5.5, cz);
+      const beacon = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.45, 6, 6)), beaconMat);
+      beacon.position.set(cx, b.baseY + b.height + 0.9, cz);
+      group.add(pad, beacon);
+    } else if (b.kind === 'commercial' && b.hasNeonSign && timeOfDay === 'night') {
+      const sign = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(6.2, 1.0, 0.4)), neonMat);
+      sign.position.set(cx, b.baseY + 5.8, cz);
       group.add(sign);
     }
   }
 
-  // Multi-cluster stylized trees along shoulders (clear of start gantry!)
-  const treeCount = Math.floor(n / 4) * 2;
+  // Clean stylized trees along shoulders — strictly cleared against ENTIRE track spline!
+  const treeCount = Math.floor(n / 6) * 2;
   const trunkGeo = trackGeo(new THREE.CylinderGeometry(0.28, 0.44, 3.6, 7));
   const trunkMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x5c4033, roughness: 0.94 }));
   const canopyGeo = trackGeo(
@@ -1763,29 +2017,34 @@ export function buildTrackWorldMesh(
         : city.treeStyle === 'palm'
           ? 0x16a34a
           : 0x2f855a;
-  const canopyMat = trackMat(new THREE.MeshStandardMaterial({ color: canopyColor, roughness: 0.9 }));
+  const canopyMat = trackMat(new THREE.MeshStandardMaterial({ color: canopyColor, roughness: 0.92 }));
 
   const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCount);
   const canopies = new THREE.InstancedMesh(canopyGeo, canopyMat, treeCount * 3);
   let tCursor = 0;
   let cCursor = 0;
-  for (let i = 3; i < n; i += 4) {
-    if (Math.min(i, n - i) < 10) continue;
+  const treeMinClearance = hw + 7.2; // Safe clearance from ALL segments (prevents hairpin clipping!)
+  for (let i = 4; i < n; i += 6) {
+    if (Math.min(i, n - i) < 12) continue;
     const p = track.points[i];
     const norm = track.normals[i];
     for (const side of [-1, 1]) {
       if (tCursor >= treeCount) break;
-      const dist = hw + 4.4 + (i % 3) * 0.95;
+      const dist = hw + 7.6 + (i % 3) * 1.4;
       const tx = p.x + norm.x * side * dist;
       const tz = p.z + norm.z * side * dist;
-      const scale = 0.86 + ((i * 13) % 28) / 100;
-      dummy.position.set(tx, p.y + 1.6 * scale, tz);
+      // Strict check against EVERY track segment before placing tree
+      if (minDistToTrackCenterline(tx, tz, track.points) < treeMinClearance) continue;
+
+      const scale = 0.88 + ((i * 13) % 24) / 100;
+      const baseGroundY = -0.35;
+      dummy.position.set(tx, baseGroundY + 1.65 * scale, tz);
       dummy.rotation.set(0, i * 0.7, 0);
       dummy.scale.set(scale, scale, scale);
       dummy.updateMatrix();
       trunks.setMatrixAt(tCursor, dummy.matrix);
 
-      const baseH = p.y + (city.treeStyle === 'conifer' ? 4.3 : 3.9) * scale;
+      const baseH = baseGroundY + (city.treeStyle === 'conifer' ? 4.3 : 3.9) * scale;
       const offsets = city.treeStyle === 'conifer'
         ? [[0, 0, 0, 1.05], [0, 1.7, 0, 0.76], [0, 3.0, 0, 0.52]]
         : [[0, 0.25, 0, 1.05], [1.1, -0.25, 0.5, 0.74], [-1.0, -0.15, -0.6, 0.78]];
@@ -1831,7 +2090,7 @@ export function buildTrackWorldMesh(
   } else {
     const cx = (track.bounds.minX + track.bounds.maxX) * 0.5;
     const cz = (track.bounds.minZ + track.bounds.maxZ) * 0.5;
-    group.add(buildCityLandmark(city, cx, cz, -2.0));
+    group.add(buildCityLandmark(city, cx, cz, -0.35));
   }
 
   return {

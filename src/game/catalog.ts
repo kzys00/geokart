@@ -274,8 +274,8 @@ export function computeStatBars(
 }
 
 /**
- * Convert normalized 5-axis ratings into heavy, grippy physics numbers.
- * Target top speed: ~100–120 km/h (27.8–33.3 m/s), reaching top speed in ~3 seconds.
+ * Convert normalized 5-axis ratings into exhilarating high-speed, ultra-grippy physics numbers.
+ * Top speed ~134–162 km/h (37.2–45.0 m/s, ~1.35x faster) with crisp launch & razor-sharp handling.
  */
 export function computeKartPhysics(
   chassisId: ChassisId,
@@ -284,12 +284,12 @@ export function computeKartPhysics(
 ): KartPhysicsStats {
   const bars = computeStatBars(chassisId, tireId, gliderId);
   return {
-    maxSpeed: 27.6 + (bars.speed - 1) * 1.45,        // ~27.6 .. 33.4 m/s (100 .. 120 km/h)
-    accel: 9.2 + (bars.accel - 1) * 1.4,             // ~9.2 .. 14.8 m/s^2 (~3.0s to top speed)
-    handling: 1.55 + (bars.handling - 1) * 0.24,     // speed-sensitive grippy steering
+    maxSpeed: 37.2 + (bars.speed - 1) * 1.95,        // ~37.2 .. 45.0 m/s (134 .. 162 km/h)
+    accel: 14.5 + (bars.accel - 1) * 2.15,           // snappy low-to-mid surge
+    handling: 2.1 + (bars.handling - 1) * 0.34,      // agile apex-carving steering
     weight: bars.weight,                              // 1.0 .. 5.0
-    grip: 0.56 + (bars.grip - 1) * 0.095,            // 0.56 .. 0.94 off-road retention & stability
-    airControl: 0.9 + (bars.handling - 2.5) * 0.08,
+    grip: 0.66 + (bars.grip - 1) * 0.08,             // strong corner & off-road retention
+    airControl: 1.05 + (bars.handling - 2.5) * 0.1,
   };
 }
 

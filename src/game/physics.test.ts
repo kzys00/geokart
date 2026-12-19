@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildFallbackTrackSync } from './geoEngine';
+import { buildFallbackTrackSync, minPolygonDistToTrack } from './geoEngine';
 import {
   computeCpuInput,
   createInitialKarts,
+  evaluateRocketStart,
   resolveKartCollisions,
   stepKartPhysics,
   updateRaceRankings,
@@ -24,7 +25,7 @@ function makePlayer(id: string, chassisId: PlayerLobbyInfo['chassisId'] = 'pipe'
   };
 }
 
-test('kart accelerates smoothly toward 100-120 km/h range in ~3 seconds', () => {
+test('kart accelerates smoothly toward 135-170 km/h range in ~3 seconds', () => {
   const track = buildFallbackTrackSync('tokyo_avenue');
   const karts = createInitialKarts(track, [makePlayer('p1', 'hyper_f1')], 'p1');
   const k = karts[0];
@@ -42,7 +43,7 @@ test('kart accelerates smoothly toward 100-120 km/h range in ~3 seconds', () => 
     );
   }
   const kmh = k.speed * 3.6;
-  assert.ok(kmh >= 95 && kmh <= 145, `expected racing speed, got ${kmh.toFixed(1)} km/h`);
+  assert.ok(kmh >= 130 && kmh <= 195, `expected faster racing speed (~1.35x), got ${kmh.toFixed(1)} km/h`);
 });
 
 test('3-tier drift charges blue -> orange -> purple and triggers boost on release', () => {
@@ -118,4 +119,36 @@ test('kart collision separates overlapping karts and ranks update by progress', 
   updateRaceRankings(karts);
   assert.equal(karts[1].rank, 1);
   assert.equal(karts[0].rank, 2);
+});
+
+test('courses are wide (>=20m), scaled longer, completely flat, and free of building road overlap', () => {
+  for (const cid of ['tokyo_avenue', 'sanfrancisco_technical', 'paris_waterfront', 'rio_avenue'] as const) {
+    const track = buildFallbackTrackSync(cid);
+    assert.ok(track.roadHalfWidth >= 10, `${cid} roadHalfWidth should be >= 10m (got ${track.roadHalfWidth})`);
+    assert.ok(track.totalLength >= 1100, `${cid} length should be scaled up >= 1100m (got ${track.totalLength})`);
+
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const pt of track.points) {
+      if (pt.y < minY) minY = pt.y;
+      if (pt.y > maxY) maxY = pt.y;
+    }
+    assert.ok(maxY - minY <= 0.05, `${cid} should be completely flat (deltaY=${(maxY - minY).toFixed(3)})`);
+
+    for (const b of track.buildings) {
+      const dist = minPolygonDistToTrack(b.polygon, track.points);
+      assert.ok(
+        dist >= track.roadHalfWidth + 8.0,
+        `${cid} building ${b.id} clips road clearance (${dist.toFixed(2)}m < ${track.roadHalfWidth + 8.0}m)`
+      );
+    }
+  }
+});
+
+test('evaluateRocketStart distinguishes turbo start, false-start stall, and normal launch', () => {
+  assert.equal(evaluateRocketStart(false, 0.75, true), 'boost');
+  assert.equal(evaluateRocketStart(true, 1.2, true), 'stall');
+  assert.equal(evaluateRocketStart(false, 0.1, true), 'none');
+  assert.equal(evaluateRocketStart(false, 0.9, false), 'none');
+  assert.equal(evaluateRocketStart(true, 1.2, false), 'none');
 });
