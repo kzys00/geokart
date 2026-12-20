@@ -120,7 +120,7 @@ export function RaceHud({
         ))}
 
       {/* TOP-LEFT: Glossy Dark Metallic Double Item Slot (inspired by attached PDF Page 3!) */}
-      <div className="absolute top-4 left-5 flex items-start">
+      <div className="absolute top-6 left-7 flex items-start">
         {/* Small Secondary Bubble */}
         <div
           className="w-12 h-12 rounded-full flex items-center justify-center relative z-10 -mr-3 mt-1"
@@ -156,7 +156,7 @@ export function RaceHud({
       </div>
 
       {/* TOP-RIGHT: Race Timer + Utility Controls */}
-      <div className="absolute top-4 right-5 flex items-center gap-2.5 pointer-events-auto">
+      <div className="absolute top-6 right-7 flex items-center gap-3 pointer-events-auto">
         <div className="text-right mr-1 pointer-events-none">
           <div className="font-mono-num text-xl font-black text-white hud-text-stroke-sm leading-none">
             {formatTime(hud.elapsedMs)}
@@ -270,7 +270,7 @@ export function RaceHud({
       )}
 
       {/* BOTTOM-LEFT: Dynamic Bold Italic Rank Badge (PDF Page 6!) */}
-      <div className="absolute bottom-5 left-6 flex items-end gap-3">
+      <div className="absolute bottom-6 left-7 flex items-end gap-3">
         <div
           key={hud.rank}
           className="font-display font-black italic leading-none rank-pop flex items-baseline"
@@ -302,7 +302,7 @@ export function RaceHud({
 
       {/* BOTTOM-RIGHT: Clean Glassmorphism Panel (LAP / COINS only — no speedometer!) */}
       <div
-        className="absolute bottom-5 right-5 px-6 py-3.5 rounded-2xl flex items-center gap-6 border border-white/20 shadow-[0_10px_28px_rgba(0,0,0,0.45)]"
+        className="absolute bottom-6 right-7 px-7 py-4 rounded-2xl flex items-center gap-7 border border-white/20 shadow-[0_10px_28px_rgba(0,0,0,0.45)]"
         style={{ background: 'rgba(10, 16, 30, 0.84)' }}
       >
         <div className="text-center">

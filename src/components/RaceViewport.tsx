@@ -23,6 +23,7 @@ import {
   stepKartPhysics,
   updateRaceRankings,
 } from '../game/physics';
+import { getCityPalette } from '../game/cityPalettes';
 import { getCity } from '../game/worlds';
 import type {
   BuiltTrackData,
@@ -106,11 +107,22 @@ export function RaceViewport({
       return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
     })();
 
+    const cityPalette = getCityPalette(city.id);
     const scene = new THREE.Scene();
     const skyColor =
-      tod === 'night' ? city.skyNight : tod === 'sunset' ? city.skySunset : city.skyDay;
+      tod === 'night'
+        ? cityPalette.skyNight
+        : tod === 'sunset'
+          ? cityPalette.skySunset
+          : cityPalette.skyDay;
+    const fogColor =
+      tod === 'night'
+        ? cityPalette.fogNight
+        : tod === 'sunset'
+          ? cityPalette.fogSunset
+          : cityPalette.fogDay;
     scene.background = new THREE.Color(skyColor);
-    scene.fog = new THREE.FogExp2(skyColor, tod === 'night' ? 0.0019 : 0.0012);
+    scene.fog = new THREE.FogExp2(fogColor, tod === 'night' ? 0.0017 : 0.00082);
 
     // Upgrade #3: Natural telephoto-style FOV (48° baseline, <= 52° max on boost!)
     const camera = new THREE.PerspectiveCamera(
@@ -126,7 +138,7 @@ export function RaceViewport({
     });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = tod === 'night' ? 1.18 : 1.03;
+    renderer.toneMappingExposure = tod === 'night' ? 1.15 : 0.92;
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -135,17 +147,20 @@ export function RaceViewport({
 
     const pmrem = new THREE.PMREMGenerator(renderer);
     scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    if ('environmentIntensity' in scene) {
+      (scene as THREE.Scene & { environmentIntensity: number }).environmentIntensity = tod === 'night' ? 0.45 : 0.35;
+    }
     pmrem.dispose();
 
-    // Clean, glare-free semi-flat daylight lighting rig
+    // Balanced cozy miniature lighting rig (rich shadows, zero blown-out highlights)
     const hemi = new THREE.HemisphereLight(
-      tod === 'night' ? '#7dd3fc' : tod === 'sunset' ? '#fde68a' : '#e0f2fe',
-      tod === 'night' ? '#1e293b' : '#64748b',
-      tod === 'night' ? 0.95 : 1.48
+      tod === 'night' ? '#7dd3fc' : tod === 'sunset' ? '#fde68a' : '#dbeafe',
+      tod === 'night' ? '#1e293b' : '#4b5c66',
+      tod === 'night' ? 0.85 : 0.9
     );
     const key = new THREE.DirectionalLight(
-      tod === 'night' ? '#93c5fd' : tod === 'sunset' ? '#fdba74' : '#fffaf0',
-      tod === 'night' ? 1.05 : 1.9
+      tod === 'night' ? '#93c5fd' : tod === 'sunset' ? '#fdba74' : '#fff7e6',
+      tod === 'night' ? 1.0 : 1.38
     );
     key.position.set(110, tod === 'sunset' ? 85 : 180, 95);
     if (!isSoftwareGl) {
@@ -434,6 +449,9 @@ export function RaceViewport({
               if (k.isLocal) soundEngine.playBoost(tier);
             },
             onRampLaunch: (k: KartState) => {
+              if (k.isLocal) soundEngine.playClick();
+            },
+            onLandingBoost: (k: KartState) => {
               if (k.isLocal) soundEngine.playBoost(2);
             },
             onSpinHit: (k: KartState) => {
@@ -650,8 +668,8 @@ export function RaceViewport({
             rig.sparkMats.forEach((m) => m.color.setHex(c));
           }
 
-          // Glider wing
-          rig.gliderGroup.visible = k.gliding;
+          // Parachute/glider removed
+          rig.gliderGroup.visible = false;
 
           // Star rainbow halo
           rig.starHalo.visible = k.starTimer > 0;
@@ -712,8 +730,8 @@ export function RaceViewport({
         camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 5);
         camera.updateProjectionMatrix();
 
-        const camDist = 11.4 + (localKart.gliding ? 2.4 : 0);
-        const camH = 5.4 + (localKart.gliding ? 1.8 : 0);
+        const camDist = 11.4;
+        const camH = 5.4;
         _camPos.set(
           localKart.x - Math.sin(localKart.heading) * camDist,
           localKart.y + camH,

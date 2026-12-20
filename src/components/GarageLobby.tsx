@@ -10,7 +10,6 @@ import {
 import {
   CHASSIS_CATALOG,
   computeStatBars,
-  GLIDER_CATALOG,
   TIRE_CATALOG,
 } from '../game/catalog';
 import { soundEngine } from '../game/audio';
@@ -113,7 +112,7 @@ export function GarageLobby({
   return (
     <div className="w-full h-full flex flex-col bg-slate-950 text-slate-50 overflow-hidden">
       {/* Top Bar */}
-      <header className="flex items-center justify-between gap-4 px-5 py-3 bg-slate-900/95 border-b border-white/10 shrink-0">
+      <header className="flex items-center justify-between gap-6 px-6 py-3.5 bg-slate-900/95 border-b border-white/10 shrink-0">
         <div className="flex items-center gap-3">
           <button
             type="button"
@@ -243,8 +242,8 @@ export function GarageLobby({
             </div>
           </div>
 
-          {/* Right Pane: 3-Row Selector (5 Chassis / 5 Tires / 4 Gliders) */}
-          <div className="lg:col-span-7 p-5 overflow-y-auto gkw-scroll flex flex-col gap-5 bg-slate-900/40">
+          {/* Right Pane: 2-Row Selector (5 Chassis / 5 Tires) */}
+          <div className="lg:col-span-7 p-6 md:p-8 overflow-y-auto gkw-scroll flex flex-col gap-9 bg-slate-900/40">
             {/* Row 1: Chassis (5) */}
             <section>
               <h2 className="text-sm font-black text-amber-300 mb-2.5 tracking-wide">
@@ -311,39 +310,6 @@ export function GarageLobby({
               </div>
             </section>
 
-            {/* Row 3: Gliders (4) */}
-            <section>
-              <h2 className="text-sm font-black text-emerald-300 mb-2.5 tracking-wide">
-                グライダー（4種）
-              </h2>
-              <div className="flex xl:grid xl:grid-cols-4 gap-2.5 overflow-x-auto pb-2 gkw-scroll">
-                {GLIDER_CATALOG.map((g) => {
-                  const active = g.id === gliderId;
-                  return (
-                    <button
-                      key={g.id}
-                      type="button"
-                      onClick={() => selectParts(chassisId, tireId, g.id)}
-                      className={`shrink-0 w-40 xl:w-auto p-3 rounded-xl border text-left transition-all cursor-pointer ${
-                        active
-                          ? 'bg-sky-500/25 border-sky-400 shadow-[0_0_16px_rgba(56,189,248,0.28)]'
-                          : 'bg-slate-900 border-white/10 hover:border-white/30'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2 mb-1.5">
-                        <span
-                          className="w-5 h-3.5 rounded-sm border shrink-0"
-                          style={{ background: g.sailColor, borderColor: g.accentColor }}
-                        />
-                        <span className="text-xs font-black text-white truncate">{g.nameJa}</span>
-                      </div>
-                      <p className="text-[11px] text-slate-300 truncate">{g.subtitleJa}</p>
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
-
             {/* Connected Players Roster */}
             <section className="mt-auto pt-3 border-t border-white/10">
               <h3 className="text-xs font-bold text-slate-400 mb-2">
@@ -376,9 +342,20 @@ export function GarageLobby({
       )}
 
       {/* Giant Bottom Action Bar */}
-      <footer className="px-5 py-3 bg-slate-900 border-t border-white/10 flex items-center justify-between gap-4 shrink-0">
-        <div className="text-xs font-bold text-slate-300 truncate">
-          {selectedCity.flag} {selectedCity.nameJa} · {selectedCourse.nameJa} · {roomSettings.laps}周 · CPU {roomSettings.cpuCount}台
+      <footer className="px-6 py-3.5 bg-slate-900 border-t border-white/10 flex items-center justify-between gap-6 shrink-0">
+        <div className="text-xs md:text-sm font-bold text-slate-300 truncate flex items-center gap-2.5">
+          <span
+            className={`px-2 py-0.5 rounded-md text-[11px] font-black tracking-wide shrink-0 ${
+              roomSettings.raceMode === 'gp'
+                ? 'bg-amber-400/20 text-amber-300 border border-amber-300/40'
+                : 'bg-sky-400/20 text-sky-300 border border-sky-300/40'
+            }`}
+          >
+            {roomSettings.raceMode === 'gp' ? 'GP 3戦' : 'シングル'}
+          </span>
+          <span className="truncate">
+            {selectedCity.flag} {selectedCity.nameJa} · {roomSettings.raceMode === 'gp' ? '全3コース連続' : selectedCourse.nameJa} · {roomSettings.laps}周 · CPU {roomSettings.cpuCount}台
+          </span>
         </div>
         {isHost ? (
           <button
@@ -388,7 +365,7 @@ export function GarageLobby({
             className="chamfer-btn h-12 px-8 bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-base flex items-center gap-2 cursor-pointer shrink-0 shadow-lg"
           >
             <Flag className="w-5 h-5" />
-            準備OK？ レース開始！
+            {roomSettings.raceMode === 'gp' ? 'グランプリ開始！' : '準備OK？ レース開始！'}
           </button>
         ) : (
           <button

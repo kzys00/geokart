@@ -20,6 +20,101 @@ const ROAD_HALF_WIDTH = 10.5; // Total road width = 21.0m (room for 8 karts side
 const BUILDING_CLEARANCE_M = ROAD_HALF_WIDTH + 9.0; // Strict clearance margin outside road + curb
 const GROUND_BASE_Y = -0.35; // Clean flush grounding for flat courses
 
+/** Single source of truth for wedge jump ramp geometry & physics */
+export const RAMP_LENGTH = 10.5;
+export const RAMP_SLOPE_DEG = 17;
+export const RAMP_WIDTH_FACTOR = 1.45;
+export const RAMP_SLOPE_RAD = (RAMP_SLOPE_DEG * Math.PI) / 180;
+export const RAMP_HEIGHT = Math.tan(RAMP_SLOPE_RAD) * RAMP_LENGTH;
+
+/** Strict road geometry safety validator: zero crossings, safe lane separation, no curb fold */
+export function isTrackSelfSafe(
+  points: GeoPoint[],
+  curvatures: number[],
+  roadHalfWidth = ROAD_HALF_WIDTH
+): {
+  safe: boolean;
+  crossings: number;
+  minNonAdjDist: number;
+  minTurnRadius: number;
+} {
+  const n = points.length;
+  if (n < 24) {
+    return { safe: false, crossings: 0, minNonAdjDist: 0, minTurnRadius: 0 };
+  }
+
+  let crossings = 0;
+  let minNonAdjDist = Infinity;
+  // Minimum non-adjacent gap must hold BOTH 21m road ribbons + curbs + guardrails + breathing room
+  const minSafeGap = roadHalfWidth * 2 + 12.0; // 33.0m
+
+  // Cumulative arc lengths so we only compare points truly far apart along the loop
+  const arcLen = new Float64Array(n + 1);
+  for (let i = 0; i < n; i++) {
+    const a = points[i];
+    const b = points[(i + 1) % n];
+    arcLen[i + 1] = arcLen[i] + Math.hypot(b.x - a.x, b.z - a.z);
+  }
+  const totalLen = arcLen[n];
+  const minArcSep = Math.max(95, roadHalfWidth * 9.5); // ~100m along loop
+
+  const ccw = (ax: number, az: number, bx: number, bz: number, cx: number, cz: number) =>
+    (cz - az) * (bx - ax) > (bz - az) * (cx - ax);
+
+  const segDist = (
+    ax: number, az: number, bx: number, bz: number,
+    px: number, pz: number
+  ) => {
+    const abx = bx - ax;
+    const abz = bz - az;
+    const lenSq = abx * abx + abz * abz;
+    let t = lenSq > 1e-6 ? ((px - ax) * abx + (pz - az) * abz) / lenSq : 0;
+    t = Math.max(0, Math.min(1, t));
+    return Math.hypot(px - (ax + abx * t), pz - (az + abz * t));
+  };
+
+  for (let i = 0; i < n; i++) {
+    const a = points[i];
+    const b = points[(i + 1) % n];
+    for (let j = i + 4; j < n; j++) {
+      // Skip close loop-wrap neighbors
+      const arcDiff = Math.abs(arcLen[j] - arcLen[i]);
+      const circArc = Math.min(arcDiff, totalLen - arcDiff);
+      if (circArc < 38) continue;
+
+      const c = points[j];
+      const d = points[(j + 1) % n];
+
+      // Exact segment-segment intersection test
+      if (
+        ccw(a.x, a.z, c.x, c.z, d.x, d.z) !== ccw(b.x, b.z, c.x, c.z, d.x, d.z) &&
+        ccw(a.x, a.z, b.x, b.z, c.x, c.z) !== ccw(a.x, a.z, b.x, b.z, d.x, d.z)
+      ) {
+        crossings++;
+      }
+
+      if (circArc >= minArcSep) {
+        const d1 = segDist(a.x, a.z, b.x, b.z, c.x, c.z);
+        const d2 = segDist(c.x, c.z, d.x, d.z, a.x, a.z);
+        const m = Math.min(d1, d2);
+        if (m < minNonAdjDist) minNonAdjDist = m;
+      }
+    }
+  }
+
+  let maxAbsCurv = 0;
+  for (let i = 0; i < curvatures.length; i++) {
+    const k = Math.abs(curvatures[i]);
+    if (k > maxAbsCurv) maxAbsCurv = k;
+  }
+  const minTurnRadius = maxAbsCurv > 1e-6 ? 1 / maxAbsCurv : Infinity;
+  // Inner curb sits at roadHalfWidth + 0.94m -> keep radius strictly larger so guardrails never fold
+  const minSafeRadius = roadHalfWidth + 4.5; // 15.0m
+
+  const safe = crossings === 0 && minNonAdjDist >= minSafeGap && minTurnRadius >= minSafeRadius;
+  return { safe, crossings, minNonAdjDist, minTurnRadius };
+}
+
 /**
  * Exact minimum Euclidean distance from point (x, z) to the closed road centerline segments.
  */
@@ -347,21 +442,21 @@ async function fetchOverpassMapObjects(
 function buildLandmarkAnchors(
   city: CityMeta,
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number },
-  trackPts: GeoPoint[]
+  trackPts: GeoPoint[],
+  normals: Array<{ x: number; z: number }>
 ): NonNullable<BuiltTrackData['landmarkAnchors']> {
+  const n = trackPts.length;
   const cx = (bounds.minX + bounds.maxX) * 0.5;
   const cz = (bounds.minZ + bounds.maxZ) * 0.5;
-  const spanX = Math.max(80, bounds.maxX - bounds.minX);
-  const spanZ = Math.max(80, bounds.maxZ - bounds.minZ);
 
   const ensureClear = (tx: number, tz: number, safeRadius: number) => {
     let bestX = tx;
     let bestZ = tz;
-    for (let iter = 0; iter < 5; iter++) {
+    for (let iter = 0; iter < 10; iter++) {
       let minD = Infinity;
       let px = cx;
       let pz = cz;
-      for (let i = 0; i < trackPts.length; i += 2) {
+      for (let i = 0; i < n; i += 2) {
         const d = Math.hypot(bestX - trackPts[i].x, bestZ - trackPts[i].z);
         if (d < minD) {
           minD = d;
@@ -373,26 +468,145 @@ function buildLandmarkAnchors(
       const dx = bestX - px;
       const dz = bestZ - pz;
       const len = Math.hypot(dx, dz) || 1;
-      const push = safeRadius - minD + 12;
+      const push = safeRadius - minD + 14;
       bestX += (dx / len) * push;
       bestZ += (dz / len) * push;
     }
     return { x: bestX, z: bestZ };
   };
 
+  /**
+   * Pick a scenic anchor beside track index `idx`, oriented directly toward the road
+   * so drivers enjoy a crystal-clear panoramic vista of the landmark as they race by!
+   */
+  const placeVista = (
+    idxFrac: number,
+    preferredSide: 1 | -1,
+    offsetDist: number,
+    safeRadius: number
+  ) => {
+    const idx = Math.floor(n * idxFrac) % n;
+    const p = trackPts[idx];
+    const norm = normals[idx];
+
+    // Pick whichever side (inward vs outward) gives more unobstructed clearance
+    const candA = ensureClear(p.x + norm.x * preferredSide * offsetDist, p.z + norm.z * preferredSide * offsetDist, safeRadius);
+    const candB = ensureClear(p.x - norm.x * preferredSide * offsetDist, p.z - norm.z * preferredSide * offsetDist, safeRadius);
+    const distA = minDistToTrackCenterline(candA.x, candA.z, trackPts);
+    const distB = minDistToTrackCenterline(candB.x, candB.z, trackPts);
+    const chosen = distA >= distB ? candA : candB;
+
+    // Face the landmark front facade directly toward the viewing road point
+    const rotationY = Math.atan2(p.x - chosen.x, p.z - chosen.z);
+    return { x: chosen.x, z: chosen.z, rotationY };
+  };
+
   if (city.id === 'tokyo') {
-    const palacePos = ensureClear(cx - spanX * 0.24, cz - spanZ * 0.08, 62);
-    const stationPos = ensureClear(cx + spanX * 0.24, cz + spanZ * 0.06, 56);
-    const towerPos = ensureClear(cx, cz - spanZ * 0.48, 54);
+    // Showcase Tokyo's 3 signature icons along the sightseeing loop:
+    // 1) Tokyo Tower looming prominently ahead/beside sector 1 (right after GO!)
+    // 2) Imperial Palace alongside sector 2
+    // 3) Tokyo Station (Marunouchi) beside the closing sector
+    const tower = placeVista(0.14, -1, 66, 54);
+    const palace = placeVista(0.46, 1, 74, 58);
+    const station = placeVista(0.75, -1, 68, 54);
     return [
-      { kind: 'imperial_palace', x: palacePos.x, z: palacePos.z, y: GROUND_BASE_Y, rotationY: 0.12, scale: 1.0 },
-      { kind: 'tokyo_station', x: stationPos.x, z: stationPos.z, y: GROUND_BASE_Y, rotationY: Math.PI * 0.5, scale: 1.0 },
-      { kind: 'city_main', x: towerPos.x, z: towerPos.z, y: GROUND_BASE_Y, rotationY: 0, scale: 1.0 },
+      { kind: 'city_main', x: tower.x, z: tower.z, y: GROUND_BASE_Y, rotationY: tower.rotationY, scale: 1.25 },
+      { kind: 'imperial_palace', x: palace.x, z: palace.z, y: GROUND_BASE_Y, rotationY: palace.rotationY, scale: 1.15 },
+      { kind: 'tokyo_station', x: station.x, z: station.z, y: GROUND_BASE_Y, rotationY: station.rotationY, scale: 1.15 },
     ];
   }
 
-  const mainPos = ensureClear(cx, cz, 56);
-  return [{ kind: 'city_main', x: mainPos.x, z: mainPos.z, y: GROUND_BASE_Y, rotationY: 0, scale: 1.0 }];
+  // All other 19 cities: place the iconic hero landmark right beside/ahead of sector 1
+  // so it towers majestically in the driver's sightline right from the opening straight!
+  const hero = placeVista(0.15, -1, 68, 54);
+  return [
+    { kind: 'city_main', x: hero.x, z: hero.z, y: GROUND_BASE_Y, rotationY: hero.rotationY, scale: 1.32 },
+  ];
+}
+
+/**
+ * Sightseeing corridor sculptor:
+ * - Drops filler buildings sitting right on top of a landmark footprint or blocking its front viewing line.
+ * - Caps heights of buildings near landmarks (low 7–12m) so landmarks tower cleanly over the skyline.
+ * - Gently trims immediate roadside buildings so courses feel open, bright, and scenic.
+ */
+function applyLandmarkSightlineClearance(
+  buildings: GeoBuilding[],
+  trackPts: GeoPoint[],
+  anchors: NonNullable<BuiltTrackData['landmarkAnchors']>
+): GeoBuilding[] {
+  if (anchors.length === 0) return buildings;
+  const n = trackPts.length;
+  const out: GeoBuilding[] = [];
+
+  for (const b of buildings) {
+    if (b.polygon.length < 3) continue;
+    let cx = 0;
+    let cz = 0;
+    for (const p of b.polygon) {
+      cx += p.x;
+      cz += p.z;
+    }
+    cx /= b.polygon.length;
+    cz /= b.polygon.length;
+
+    let drop = false;
+    let maxHeight = b.height;
+
+    for (const anc of anchors) {
+      const distLm = Math.hypot(cx - anc.x, cz - anc.z);
+      // Clear immediate plaza around landmark so nothing clips or hides its base
+      if (distLm < 46) {
+        drop = true;
+        break;
+      }
+
+      // Check sightline from the nearest road segment facing the landmark
+      if (distLm < 115) {
+        let nearX = anc.x;
+        let nearZ = anc.z;
+        let nearD = Infinity;
+        for (let i = 0; i < n; i += 4) {
+          const d = Math.hypot(trackPts[i].x - anc.x, trackPts[i].z - anc.z);
+          if (d < nearD) {
+            nearD = d;
+            nearX = trackPts[i].x;
+            nearZ = trackPts[i].z;
+          }
+        }
+        // Distance from building centroid to the road-to-landmark sightline segment
+        const vx = nearX - anc.x;
+        const vz = nearZ - anc.z;
+        const vLenSq = vx * vx + vz * vz;
+        const t = vLenSq > 1 ? Math.max(0, Math.min(1, ((cx - anc.x) * vx + (cz - anc.z) * vz) / vLenSq)) : 0;
+        const projX = anc.x + vx * t;
+        const projZ = anc.z + vz * t;
+        const lineDist = Math.hypot(cx - projX, cz - projZ);
+
+        if (t > 0.05 && t < 0.98 && lineDist < 42) {
+          // Directly between road and landmark: remove tall blocker for a crystal-clear vista!
+          drop = true;
+          break;
+        }
+        if (distLm < 88) {
+          maxHeight = Math.min(maxHeight, 10 + (distLm - 46) * 0.16);
+        } else {
+          maxHeight = Math.min(maxHeight, 19);
+        }
+      }
+    }
+
+    if (drop) continue;
+
+    // Gentle roadside skyline opening so courses never feel like a dark box canyon
+    const roadDist = minDistToTrackCenterline(cx, cz, trackPts);
+    if (roadDist < ROAD_HALF_WIDTH + 30) {
+      maxHeight = Math.min(maxHeight, b.kind === 'skyscraper' ? 30 : 18);
+    }
+
+    out.push(maxHeight < b.height ? { ...b, height: Math.max(7, maxHeight) } : b);
+  }
+  return out;
 }
 
 /**
@@ -843,6 +1057,8 @@ export function buildFallbackTrackSync(courseId: BuiltTrackData['courseId']): Bu
   const seed = hashString(course.id);
   const mapObjs = buildProceduralCityObjects(city, course, spline.points, spline.normals, seed);
   const n = spline.points.length;
+  const landmarkAnchors = buildLandmarkAnchors(city, spline.bounds, spline.points, spline.normals);
+  const sculptedBuildings = applyLandmarkSightlineClearance(mapObjs.buildings, spline.points, landmarkAnchors);
 
   return {
     courseId: course.id,
@@ -853,8 +1069,9 @@ export function buildFallbackTrackSync(courseId: BuiltTrackData['courseId']): Bu
     itemBoxRows: [Math.floor(n * 0.14), Math.floor(n * 0.42), Math.floor(n * 0.64), Math.floor(n * 0.84)],
     coinArcs: [Math.floor(n * 0.08), Math.floor(n * 0.34), Math.floor(n * 0.54), Math.floor(n * 0.76)],
     ...mapObjs,
+    buildings: sculptedBuildings,
     landmarks: [],
-    landmarkAnchors: buildLandmarkAnchors(city, spline.bounds, spline.points),
+    landmarkAnchors,
     source: { road: 'fallback', elevation: 'fallback', mapObjects: 'fallback' },
   };
 }
@@ -896,8 +1113,8 @@ export async function loadCourseGeoData(
     detail: `OSRM API: ${city.nameJa} / ${course.nameJa}`,
   });
   const osrmPts = await fetchOsrmRoad(course.waypoints);
-  const rawLatLons = osrmPts ?? course.waypoints;
-  const roadSource: 'osrm' | 'fallback' = osrmPts ? 'osrm' : 'fallback';
+  let roadSource: 'osrm' | 'fallback' = osrmPts ? 'osrm' : 'fallback';
+  let rawLatLons = osrmPts ?? course.waypoints;
 
   // Stage 2: Open-Meteo Elevation
   onProgress?.({
@@ -909,7 +1126,19 @@ export async function loadCourseGeoData(
   const elevSamples = await fetchOpenMeteoElevation(rawLatLons);
   const elevSource: 'open-meteo' | 'fallback' = elevSamples ? 'open-meteo' : 'fallback';
 
-  const spline = buildSplineTrack(course, city, rawLatLons, elevSamples, roadSource, elevSource);
+  let spline = buildSplineTrack(course, city, rawLatLons, elevSamples, roadSource, elevSource);
+
+  // Strict Anti-Overlap / Anti-Self-Intersection Gate:
+  // If OSRM produced U-turns, one-way double-backs, crossings, or overlapping curbs/guardrails,
+  // automatically switch to our clean non-intersecting real-coordinate city loop!
+  if (roadSource === 'osrm') {
+    const check = isTrackSelfSafe(spline.points, spline.curvatures, ROAD_HALF_WIDTH);
+    if (!check.safe) {
+      rawLatLons = course.waypoints;
+      roadSource = 'fallback';
+      spline = buildSplineTrack(course, city, course.waypoints, null, 'fallback', elevSource);
+    }
+  }
 
   // Stage 3: Overpass Buildings / Water / Parks / Crossing Streets / Landmark relations
   onProgress?.({
@@ -982,6 +1211,8 @@ export async function loadCourseGeoData(
   });
 
   const n = spline.points.length;
+  const landmarkAnchors = buildLandmarkAnchors(city, spline.bounds, spline.points, spline.normals);
+  const sculptedBuildings = applyLandmarkSightlineClearance(mapObjs.buildings, spline.points, landmarkAnchors);
   const built: BuiltTrackData = {
     courseId: course.id,
     cityId: city.id,
@@ -991,7 +1222,8 @@ export async function loadCourseGeoData(
     itemBoxRows: [Math.floor(n * 0.14), Math.floor(n * 0.42), Math.floor(n * 0.64), Math.floor(n * 0.84)],
     coinArcs: [Math.floor(n * 0.08), Math.floor(n * 0.34), Math.floor(n * 0.54), Math.floor(n * 0.76)],
     ...mapObjs,
-    landmarkAnchors: buildLandmarkAnchors(city, spline.bounds, spline.points),
+    buildings: sculptedBuildings,
+    landmarkAnchors,
     source: {
       road: roadSource,
       elevation: elevSource,
@@ -1011,64 +1243,89 @@ export async function loadCourseGeoData(
   return built;
 }
 
-/** Query track surface Y height & nearest spline index from XZ coordinates. */
+/** Query track surface Y height & nearest spline position via continuous point-to-segment projection. */
 export function sampleNearestTrackPoint(
   track: BuiltTrackData,
   x: number,
   z: number,
   hintIdx?: number
-): { index: number; dist: number; signedOffset: number; point: GeoPoint; tangent: { x: number; z: number } } {
+): {
+  index: number;
+  dist: number;
+  signedOffset: number;
+  point: GeoPoint;
+  tangent: { x: number; z: number };
+  normal: { x: number; z: number };
+} {
   const pts = track.points;
   const n = pts.length;
   let bestIdx = 0;
+  let bestT = 0;
+  let bestPx = pts[0].x;
+  let bestPy = pts[0].y;
+  let bestPz = pts[0].z;
   let bestDistSq = Infinity;
 
+  const evalSegment = (i: number) => {
+    const a = pts[i];
+    const b = pts[(i + 1) % n];
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const lenSq = dx * dx + dz * dz;
+    const t =
+      lenSq > 1e-6
+        ? Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / lenSq))
+        : 0;
+    const px = a.x + dx * t;
+    const pz = a.z + dz * t;
+    const ds = (x - px) * (x - px) + (z - pz) * (z - pz);
+    if (ds < bestDistSq) {
+      bestDistSq = ds;
+      bestIdx = i;
+      bestT = t;
+      bestPx = px;
+      bestPy = a.y + (b.y - a.y) * t;
+      bestPz = pz;
+    }
+  };
+
   if (hintIdx !== undefined && hintIdx >= 0 && hintIdx < n) {
-    // Fast local window search first
     const win = 16;
     for (let d = -win; d <= win; d++) {
-      const i = (hintIdx + d + n) % n;
-      const dx = x - pts[i].x;
-      const dz = z - pts[i].z;
-      const ds = dx * dx + dz * dz;
-      if (ds < bestDistSq) {
-        bestDistSq = ds;
-        bestIdx = i;
-      }
+      evalSegment((hintIdx + d + n * 2) % n);
     }
     if (bestDistSq > 45 * 45) {
-      // Fallback to full scan if far away
-      for (let i = 0; i < n; i++) {
-        const dx = x - pts[i].x;
-        const dz = z - pts[i].z;
-        const ds = dx * dx + dz * dz;
-        if (ds < bestDistSq) {
-          bestDistSq = ds;
-          bestIdx = i;
-        }
-      }
+      for (let i = 0; i < n; i++) evalSegment(i);
     }
   } else {
-    for (let i = 0; i < n; i++) {
-      const dx = x - pts[i].x;
-      const dz = z - pts[i].z;
-      const ds = dx * dx + dz * dz;
-      if (ds < bestDistSq) {
-        bestDistSq = ds;
-        bestIdx = i;
-      }
-    }
+    for (let i = 0; i < n; i++) evalSegment(i);
   }
 
-  const pt = pts[bestIdx];
-  const norm = track.normals[bestIdx];
-  const signedOffset = (x - pt.x) * norm.x + (z - pt.z) * norm.z;
+  const iNext = (bestIdx + 1) % n;
+  const t0 = track.tangents[bestIdx];
+  const t1 = track.tangents[iNext];
+  let tx = t0.x + (t1.x - t0.x) * bestT;
+  let tz = t0.z + (t1.z - t0.z) * bestT;
+  const tLen = Math.hypot(tx, tz) || 1;
+  tx /= tLen;
+  tz /= tLen;
+
+  const n0 = track.normals[bestIdx];
+  const n1 = track.normals[iNext];
+  let nx = n0.x + (n1.x - n0.x) * bestT;
+  let nz = n0.z + (n1.z - n0.z) * bestT;
+  const nLen = Math.hypot(nx, nz) || 1;
+  nx /= nLen;
+  nz /= nLen;
+
+  const signedOffset = (x - bestPx) * nx + (z - bestPz) * nz;
 
   return {
-    index: bestIdx,
+    index: bestT > 0.5 ? iNext : bestIdx,
     dist: Math.sqrt(bestDistSq),
     signedOffset,
-    point: pt,
-    tangent: track.tangents[bestIdx],
+    point: { x: bestPx, y: bestPy, z: bestPz },
+    tangent: { x: tx, z: tz },
+    normal: { x: nx, z: nz },
   };
 }

@@ -1,5 +1,11 @@
 import { computeKartPhysics, ITEM_META, rollWeightedItem } from './catalog';
-import { sampleNearestTrackPoint } from './geoEngine';
+import {
+  RAMP_HEIGHT,
+  RAMP_LENGTH,
+  RAMP_SLOPE_RAD,
+  RAMP_WIDTH_FACTOR,
+  sampleNearestTrackPoint,
+} from './geoEngine';
 import type {
   BuiltTrackData,
   CoinState,
@@ -14,7 +20,7 @@ import type {
 
 const GRAVITY = 28.0;
 const KART_RADIUS = 1.15;
-const GUARDRAIL_LIMIT_PAD = 0.25; // Kart slides cleanly inside the roadHalfWidth + curb edge
+const GUARDRAIL_LIMIT_PAD = 0.05; // Kart wheels kiss the curb right up to the visual rail at hw + 0.92
 
 /**
  * Pure countdown Rocket Start evaluator:
@@ -77,6 +83,7 @@ export function createInitialKarts(
       steerAngle: 0,
       grounded: true,
       gliding: false,
+      rampJumpPending: false,
 
       drifting: false,
       driftDir: 0,
@@ -165,6 +172,7 @@ export interface PhysicsCallbacks {
   onItemPickup?: (kart: KartState, item: NonNullable<KartState['itemSlot1']>) => void;
   onDriftBoost?: (kart: KartState, tier: 1 | 2 | 3) => void;
   onRampLaunch?: (kart: KartState) => void;
+  onLandingBoost?: (kart: KartState) => void;
   onSpinHit?: (kart: KartState) => void;
   onLapAdvance?: (kart: KartState, newLap: number) => void;
   onFinish?: (kart: KartState) => void;
@@ -471,11 +479,11 @@ export function stepKartPhysics(
 
   const limit = track.roadHalfWidth + GUARDRAIL_LIMIT_PAD;
   const absOff = Math.abs(nearest.signedOffset);
-  kart.offTrack = absOff > track.roadHalfWidth - 0.15;
+  kart.offTrack = absOff > track.roadHalfWidth - 0.35;
 
-  // Strict guardrail collision with smooth slide (prevents wall clipping & getting stuck!)
+  // Strict guardrail collision with smooth slide using continuous segment normal
   if (absOff > limit) {
-    const norm = track.normals[nearest.index];
+    const norm = nearest.normal;
     const sign = Math.sign(nearest.signedOffset);
     const pushBack = absOff - limit;
     kart.x -= norm.x * sign * pushBack;
@@ -484,37 +492,69 @@ export function stepKartPhysics(
     // Remove outward normal velocity component and apply gentle friction
     const vn = kart.vx * (norm.x * sign) + kart.vz * (norm.z * sign);
     if (vn > 0) {
-      kart.vx -= norm.x * sign * vn * 1.15;
-      kart.vz -= norm.z * sign * vn * 1.15;
-      kart.speed *= 0.94;
+      kart.vx -= norm.x * sign * vn * 1.12;
+      kart.vz -= norm.z * sign * vn * 1.12;
+      kart.speed *= 0.96;
     }
   }
 
-  // Glider ramp launch check
-  const onRamp = track.rampIndices.some((ri) => Math.abs((nearest.index - ri + n) % n) <= 1 || Math.abs((ri - nearest.index + n) % n) <= 1);
-  if (onRamp && kart.grounded && kart.speed > 12) {
+  // Exact sloped wedge jump ramp physics (17° ascent -> normal ballistic jump -> landing boost, NO parachute!)
+  const rampHalfLen = RAMP_LENGTH * 0.5;
+  const rampHalfW = track.roadHalfWidth * RAMP_WIDTH_FACTOR * 0.5;
+  let rampSurfaceY = nearest.point.y;
+  let onRampDeck = false;
+  let nearCrest = false;
+
+  for (const ri of track.rampIndices) {
+    const rp = track.points[ri];
+    const rt = track.tangents[ri];
+    const rn = track.normals[ri];
+    const dx = kart.x - rp.x;
+    const dz = kart.z - rp.z;
+    const localZ = dx * rt.x + dz * rt.z; // -halfLen = entry lip (y=0), +halfLen = crest lip (y=RAMP_HEIGHT)
+    const localX = dx * rn.x + dz * rn.z;
+    if (localZ >= -rampHalfLen - 0.8 && localZ <= rampHalfLen + 0.8 && Math.abs(localX) <= rampHalfW + 0.6) {
+      const frac = Math.max(0, Math.min(1, (localZ + rampHalfLen) / RAMP_LENGTH));
+      rampSurfaceY = Math.max(rampSurfaceY, rp.y + frac * RAMP_HEIGHT);
+      onRampDeck = true;
+      if (localZ >= rampHalfLen - 1.6) {
+        nearCrest = true;
+      }
+      break;
+    }
+  }
+
+  // Launch off the top crest of the ramp into a crisp normal ballistic jump
+  if (onRampDeck && nearCrest && kart.grounded && kart.speed > 9) {
     kart.grounded = false;
-    kart.gliding = true;
-    kart.vy = 11.5;
-    kart.boostTimer = Math.max(kart.boostTimer, 1.0);
-    kart.boostStrength = Math.max(kart.boostStrength, 1.25);
+    kart.gliding = false;
+    kart.rampJumpPending = true;
+    kart.y = Math.max(kart.y, rampSurfaceY);
+    kart.vy = Math.max(10.0, Math.min(18.5, kart.speed * Math.sin(RAMP_SLOPE_RAD) * 1.18 + 3.2));
     cb?.onRampLaunch?.(kart);
   }
 
-  // Vertical motion (glider descent vs crisp road grounding)
-  const groundY = nearest.point.y;
+  // Vertical motion (always full normal gravity — zero parachute slow-fall!)
+  const groundY = onRampDeck ? rampSurfaceY : nearest.point.y;
   if (!kart.grounded) {
-    const grav = kart.gliding && kart.vy < 0 ? GRAVITY * 0.24 : GRAVITY;
-    kart.vy -= grav * dt;
+    kart.gliding = false;
+    kart.vy -= GRAVITY * dt;
     kart.y += kart.vy * dt;
     if (kart.y <= groundY) {
       kart.y = groundY;
       kart.vy = 0;
       kart.grounded = true;
       kart.gliding = false;
+      if (kart.rampJumpPending) {
+        kart.rampJumpPending = false;
+        kart.boostTimer = Math.max(kart.boostTimer, 1.2);
+        kart.boostStrength = Math.max(kart.boostStrength, 1.34);
+        cb?.onLandingBoost?.(kart);
+      }
     }
   } else {
-    kart.y += (groundY - kart.y) * Math.min(1, dt * 22);
+    // Follow sloped wedge incline smoothly upward with no teleporting
+    kart.y += (groundY - kart.y) * Math.min(1, dt * (onRampDeck ? 28 : 22));
   }
 
   // Wrong-way check

@@ -4,6 +4,7 @@ import type {
   ChassisId,
   CourseId,
   GliderId,
+  GpStanding,
   NetMessage,
   PlayerLobbyInfo,
   RoomSettings,
@@ -14,7 +15,13 @@ import type {
 export interface PeerRoomCallbacks {
   onStatusChange: (status: 'idle' | 'connecting' | 'connected' | 'error', errorMsg?: string) => void;
   onLobbyUpdate: (players: PlayerLobbyInfo[], settings: RoomSettings, localPlayerId: string) => void;
-  onRaceStart: (settings: RoomSettings, players: PlayerLobbyInfo[], seed: number) => void;
+  onRaceStart: (
+    settings: RoomSettings,
+    players: PlayerLobbyInfo[],
+    seed: number,
+    gpCourseIdx?: number,
+    gpStandings?: GpStanding[]
+  ) => void;
   onRaceMessage: (msg: NetMessage) => void;
   onReturnToLobby: () => void;
 }
@@ -111,6 +118,7 @@ export class PeerRoomManager {
     cpuCount: 3,
     cpuDifficulty: 'normal',
     itemsEnabled: true,
+    raceMode: 'single',
   };
   private callbacks: PeerRoomCallbacks;
   private colorCursor = 0;
@@ -703,7 +711,26 @@ export class PeerRoomManager {
       this.inRace = true;
       this.players = msg.players;
       this.settings = msg.settings;
-      this.callbacks.onRaceStart(msg.settings, msg.players, msg.seed);
+      this.callbacks.onRaceStart(
+        msg.settings,
+        msg.players,
+        msg.seed,
+        msg.gpCourseIdx ?? 0,
+        msg.gpStandings ?? []
+      );
+      return;
+    }
+    if (msg.type === 'gp_advance') {
+      this.inRace = true;
+      this.players = msg.players;
+      this.settings = msg.settings;
+      this.callbacks.onRaceStart(
+        msg.settings,
+        msg.players,
+        msg.seed,
+        msg.gpCourseIdx,
+        msg.gpStandings
+      );
       return;
     }
     if (msg.type === 'return_to_lobby') {
@@ -753,12 +780,35 @@ export class PeerRoomManager {
     this.broadcastLobbyState();
   }
 
-  hostStartRace() {
+  hostStartRace(gpCourseIdx = 0, gpStandings: GpStanding[] = []) {
     if (!this.isHost || this.players.length === 0) return;
     this.inRace = true;
     const seed = Math.floor(Math.random() * 100000);
-    this.broadcast({ type: 'start_race', settings: this.settings, players: this.players, seed });
-    this.callbacks.onRaceStart(this.settings, this.players, seed);
+    this.broadcast({
+      type: 'start_race',
+      settings: this.settings,
+      players: this.players,
+      seed,
+      gpCourseIdx,
+      gpStandings,
+    });
+    this.callbacks.onRaceStart(this.settings, this.players, seed, gpCourseIdx, gpStandings);
+  }
+
+  hostAdvanceGpCourse(courseId: CourseId, gpCourseIdx: number, gpStandings: GpStanding[]) {
+    if (!this.isHost || this.players.length === 0) return;
+    this.inRace = true;
+    this.settings = { ...this.settings, courseId, raceMode: 'gp' };
+    const seed = Math.floor(Math.random() * 100000);
+    this.broadcast({
+      type: 'gp_advance',
+      settings: this.settings,
+      players: this.players,
+      gpCourseIdx,
+      gpStandings,
+      seed,
+    });
+    this.callbacks.onRaceStart(this.settings, this.players, seed, gpCourseIdx, gpStandings);
   }
 
   sendRaceMessage(msg: NetMessage) {

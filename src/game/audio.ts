@@ -868,7 +868,11 @@ const RESULTS_SONG: SongArrangement = {
 
 export class SoundEngine {
   private ctx: AudioContext | null = null;
+  private preMasterGain: GainNode | null = null;
+  private compressor: DynamicsCompressorNode | null = null;
   private masterGain: GainNode | null = null;
+  private reverbSend: GainNode | null = null;
+  private delaySend: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private engineOsc: OscillatorNode | null = null;
   private engineSubOsc: OscillatorNode | null = null;
@@ -881,7 +885,7 @@ export class SoundEngine {
   private bgmMode: BgmMode = 'none';
   private region: WorldRegion = 'asia_me';
   private bgmTimer: number | null = null;
-  private bgmStep = 0; // 0 .. 255 (32 bars x 8 eighth-notes per bar!)
+  private bgmStep = 0; // 0..31 = 4-bar intro, 32..287 = 32-bar A->B->Chorus->Bridge (loops to 32!)
 
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
@@ -890,16 +894,92 @@ export class SoundEngine {
         window.AudioContext ||
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AC) return null;
-      this.ctx = new AC();
-      this.masterGain = this.ctx.createGain();
+      const ctx = new AC();
+      this.ctx = ctx;
+
+      // Master FX chain: preMasterGain -> DynamicsCompressor -> masterGain -> destination
+      this.preMasterGain = ctx.createGain();
+      this.preMasterGain.gain.value = 1.0;
+
+      this.compressor = ctx.createDynamicsCompressor();
+      this.compressor.threshold.setValueAtTime(-16, ctx.currentTime);
+      this.compressor.knee.setValueAtTime(18, ctx.currentTime);
+      this.compressor.ratio.setValueAtTime(4.5, ctx.currentTime);
+      this.compressor.attack.setValueAtTime(0.008, ctx.currentTime);
+      this.compressor.release.setValueAtTime(0.16, ctx.currentTime);
+
+      this.masterGain = ctx.createGain();
       this.masterGain.gain.value = this.muted ? 0 : this.volume;
-      this.masterGain.connect(this.ctx.destination);
-      this.buildNoiseBuffer(this.ctx);
+
+      this.preMasterGain.connect(this.compressor);
+      this.compressor.connect(this.masterGain);
+      this.masterGain.connect(ctx.destination);
+
+      // Parallel subtle procedural stereo reverb (short lush hall impulse)
+      this.reverbSend = ctx.createGain();
+      this.reverbSend.gain.value = 0.24;
+      const convolver = ctx.createConvolver();
+      convolver.buffer = this.buildReverbImpulse(ctx, 1.35, 2.6);
+      const revFilter = ctx.createBiquadFilter();
+      revFilter.type = 'lowpass';
+      revFilter.frequency.value = 3600;
+      const revReturn = ctx.createGain();
+      revReturn.gain.value = 0.38;
+      this.reverbSend.connect(convolver);
+      convolver.connect(revFilter);
+      revFilter.connect(revReturn);
+      revReturn.connect(this.compressor);
+
+      // Parallel lightweight stereo ping-pong feedback delay
+      this.delaySend = ctx.createGain();
+      this.delaySend.gain.value = 0.16;
+      const delayL = ctx.createDelay(0.6);
+      const delayR = ctx.createDelay(0.6);
+      delayL.delayTime.value = 0.185;
+      delayR.delayTime.value = 0.275;
+      const fbL = ctx.createGain();
+      const fbR = ctx.createGain();
+      fbL.gain.value = 0.26;
+      fbR.gain.value = 0.24;
+      const panL = ctx.createStereoPanner();
+      const panR = ctx.createStereoPanner();
+      panL.pan.value = -0.68;
+      panR.pan.value = 0.68;
+      const dFilter = ctx.createBiquadFilter();
+      dFilter.type = 'lowpass';
+      dFilter.frequency.value = 2800;
+
+      this.delaySend.connect(dFilter);
+      dFilter.connect(delayL);
+      delayL.connect(fbL);
+      fbL.connect(delayR);
+      delayR.connect(fbR);
+      fbR.connect(delayL);
+      delayL.connect(panL);
+      delayR.connect(panR);
+      panL.connect(this.compressor);
+      panR.connect(this.compressor);
+
+      this.buildNoiseBuffer(ctx);
     }
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
     return this.ctx;
+  }
+
+  private buildReverbImpulse(ctx: AudioContext, seconds: number, decay: number): AudioBuffer {
+    const len = Math.floor(ctx.sampleRate * seconds);
+    const impulse = ctx.createBuffer(2, len, ctx.sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const data = impulse.getChannelData(ch);
+      for (let i = 0; i < len; i++) {
+        const env = Math.pow(1 - i / len, decay);
+        // Smooth velvet-like decaying stereo noise
+        data[i] = (Math.random() * 2 - 1) * env * 0.42;
+      }
+    }
+    return impulse;
   }
 
   private buildNoiseBuffer(ctx: AudioContext) {
@@ -957,36 +1037,90 @@ export class SoundEngine {
     vol: number,
     delay = 0,
     slideToFreq?: number,
-    filterCutoff?: number
+    filterCutoff?: number,
+    opts?: {
+      pan?: number;
+      vibratoHz?: number;
+      vibratoDepth?: number;
+      attack?: number;
+      q?: number;
+      reverb?: number;
+      delaySend?: number;
+      detune?: number;
+    }
   ) {
     const ctx = this.ensureContext();
-    if (!ctx || !this.masterGain || this.muted) return;
+    const out = this.preMasterGain ?? this.masterGain;
+    if (!ctx || !out || this.muted) return;
     const t0 = ctx.currentTime + delay;
+    const atk = opts?.attack ?? 0.012;
+
     const osc = ctx.createOscillator();
     const g = ctx.createGain();
     osc.type = type;
     osc.frequency.setValueAtTime(freq, t0);
+    if (opts?.detune) osc.detune.setValueAtTime(opts.detune, t0);
     if (slideToFreq !== undefined) {
       osc.frequency.exponentialRampToValueAtTime(Math.max(40, slideToFreq), t0 + dur);
     }
 
+    // Optional expressive vibrato LFO for leads & strings
+    let lfo: OscillatorNode | null = null;
+    if (opts?.vibratoHz && opts?.vibratoDepth && dur >= 0.16) {
+      lfo = ctx.createOscillator();
+      const lfoGain = ctx.createGain();
+      lfo.frequency.value = opts.vibratoHz;
+      lfoGain.gain.setValueAtTime(0.01, t0);
+      lfoGain.gain.linearRampToValueAtTime(opts.vibratoDepth, t0 + Math.min(0.14, dur * 0.4));
+      lfo.connect(lfoGain);
+      lfoGain.connect(osc.frequency);
+      lfo.start(t0);
+      lfo.stop(t0 + dur + 0.03);
+    }
+
     g.gain.setValueAtTime(0.0008, t0);
-    g.gain.linearRampToValueAtTime(vol, t0 + 0.012);
+    g.gain.linearRampToValueAtTime(vol, t0 + atk);
     g.gain.exponentialRampToValueAtTime(0.0008, t0 + dur);
 
+    let lastNode: AudioNode = osc;
     if (filterCutoff) {
       const f = ctx.createBiquadFilter();
       f.type = 'lowpass';
-      f.frequency.setValueAtTime(filterCutoff, t0);
-      f.frequency.exponentialRampToValueAtTime(Math.max(260, filterCutoff * 0.45), t0 + dur);
-      osc.connect(f);
-      f.connect(g);
-    } else {
-      osc.connect(g);
+      f.Q.value = opts?.q ?? 1.1;
+      // Punchy dynamic filter envelope sweep
+      f.frequency.setValueAtTime(Math.min(12000, filterCutoff * 1.45), t0);
+      f.frequency.exponentialRampToValueAtTime(Math.max(180, filterCutoff * 0.36), t0 + Math.min(dur, 0.28));
+      lastNode.connect(f);
+      lastNode = f;
     }
-    g.connect(this.masterGain);
+    lastNode.connect(g);
+
+    let destNode: AudioNode = g;
+    if (opts?.pan !== undefined && typeof ctx.createStereoPanner === 'function') {
+      const panner = ctx.createStereoPanner();
+      panner.pan.value = Math.max(-1, Math.min(1, opts.pan));
+      g.connect(panner);
+      destNode = panner;
+    }
+
+    destNode.connect(out);
+
+    // Parallel FX sends for studio cohesion
+    if (this.reverbSend && (opts?.reverb ?? 0) > 0) {
+      const rs = ctx.createGain();
+      rs.gain.value = opts!.reverb!;
+      destNode.connect(rs);
+      rs.connect(this.reverbSend);
+    }
+    if (this.delaySend && (opts?.delaySend ?? 0) > 0) {
+      const ds = ctx.createGain();
+      ds.gain.value = opts!.delaySend!;
+      destNode.connect(ds);
+      ds.connect(this.delaySend);
+    }
+
     osc.start(t0);
-    osc.stop(t0 + dur + 0.025);
+    osc.stop(t0 + dur + 0.03);
   }
 
   private playNoiseDrum(
@@ -995,10 +1129,13 @@ export class SoundEngine {
     filterType: BiquadFilterType,
     freq: number,
     q = 1.0,
-    delay = 0
+    delay = 0,
+    pan = 0,
+    reverb = 0
   ) {
     const ctx = this.ctx;
-    if (!ctx || !this.masterGain || !this.noiseBuffer || this.muted) return;
+    const out = this.preMasterGain ?? this.masterGain;
+    if (!ctx || !out || !this.noiseBuffer || this.muted) return;
     const t0 = ctx.currentTime + delay;
     const src = ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
@@ -1014,30 +1151,43 @@ export class SoundEngine {
 
     src.connect(f);
     f.connect(g);
-    g.connect(this.masterGain);
+    let dest: AudioNode = g;
+    if (pan !== 0 && typeof ctx.createStereoPanner === 'function') {
+      const p = ctx.createStereoPanner();
+      p.pan.value = Math.max(-1, Math.min(1, pan));
+      g.connect(p);
+      dest = p;
+    }
+    dest.connect(out);
+    if (this.reverbSend && reverb > 0) {
+      const rs = ctx.createGain();
+      rs.gain.value = reverb;
+      dest.connect(rs);
+      rs.connect(this.reverbSend);
+    }
     src.start(t0);
-    src.stop(t0 + dur + 0.02);
+    src.stop(t0 + dur + 0.025);
   }
 
-  private playDrumKick(vol = 0.09) {
-    this.playTone(158, 0.11, 'sine', vol, 0, 42);
-    this.playTone(95, 0.045, 'triangle', vol * 0.45, 0, 35);
+  private playDrumKick(vol = 0.1) {
+    this.playTone(164, 0.12, 'sine', vol, 0, 40, undefined, { attack: 0.004 });
+    this.playTone(112, 0.045, 'triangle', vol * 0.42, 0, 36, undefined, { attack: 0.003 });
   }
 
-  private playDrumSnare(vol = 0.048) {
-    this.playNoiseDrum(0.11, vol, 'bandpass', 1850, 0.9);
-    this.playTone(195, 0.06, 'triangle', vol * 0.65, 0, 95);
+  private playDrumSnare(vol = 0.052) {
+    this.playNoiseDrum(0.12, vol, 'bandpass', 1920, 0.85, 0, 0, 0.35);
+    this.playTone(205, 0.065, 'triangle', vol * 0.65, 0, 92, undefined, { attack: 0.003 });
   }
 
-  private playHiHat(open: boolean, vol = 0.018) {
-    this.playNoiseDrum(open ? 0.13 : 0.032, open ? vol * 1.25 : vol, 'highpass', 6400, 1.4);
+  private playHiHat(open: boolean, vol = 0.02) {
+    this.playNoiseDrum(open ? 0.14 : 0.032, open ? vol * 1.25 : vol, 'highpass', 6600, 1.35, 0, 0.24, open ? 0.25 : 0.06);
   }
 
-  private playCrash(vol = 0.042) {
-    this.playNoiseDrum(0.58, vol, 'highpass', 4200, 0.7);
+  private playCrash(vol = 0.044) {
+    this.playNoiseDrum(0.68, vol, 'highpass', 4100, 0.65, 0, -0.18, 0.55);
   }
 
-  // ── BGM Sequencer (32 bars = 256 eighth-note steps!) ──
+  // ── BGM Sequencer (4-bar Intro + 32-bar A->B->Chorus->Bridge Loop!) ──
   setBgmMode(mode: BgmMode) {
     if (mode === this.bgmMode) return;
     const prev = this.bgmMode;
@@ -1052,7 +1202,8 @@ export class SoundEngine {
     }
     if (mode === 'none') return;
 
-    this.bgmStep = 0;
+    // Skip intro when jumping straight into Final Lap adrenaline mode
+    this.bgmStep = mode === 'race_final' || mode === 'star' ? 32 : 0;
 
     const tickMs = () => {
       const song = this.getSongForMode(this.bgmMode);
@@ -1063,7 +1214,10 @@ export class SoundEngine {
 
     const runStep = () => {
       if (this.bgmMode === 'none') return;
-      this.triggerBgmStep(this.bgmMode, this.bgmStep++);
+      this.triggerBgmStep(this.bgmMode, this.bgmStep);
+      this.bgmStep++;
+      // Loop back to start of Aメロ (step 32) after Bridge finishes (288)
+      if (this.bgmStep >= 288) this.bgmStep = 32;
       this.bgmTimer = window.setTimeout(runStep, tickMs());
     };
     this.bgmTimer = window.setTimeout(runStep, mode === 'race_final' ? 880 : 90);
@@ -1082,7 +1236,70 @@ export class SoundEngine {
     if (!ctx || ctx.state !== 'running') return;
 
     const song = this.getSongForMode(mode);
-    const step = stepRaw % 256; // 32 bars × 8 eighth-notes per bar!
+    const semi = mode === 'race_final' ? 1 : 0; // +1 semitone key-up on Final Lap!
+    const tempoMult = mode === 'race_final' ? 1.2 : 1.0;
+    const stepDur = (60 / (song.bpm * tempoMult)) * 0.48;
+
+    // ── Dramatic 4-Bar Intro (steps 0..31) ──
+    if (stepRaw < 32) {
+      const introBar = Math.floor(stepRaw / 8); // 0..3
+      const beat = stepRaw % 8;
+      const chorusChord = song.sections[2].chords[introBar % song.sections[2].chords.length];
+      if (stepRaw === 0) this.playCrash(0.048);
+
+      // Rising warm chord swell + bright synth hook preview
+      if (beat === 0) {
+        chorusChord.slice(0, 3).forEach((n, idx) => {
+          this.playTone(
+            this.midiToFreq(n + semi),
+            stepDur * 7.6,
+            song.flavorMode === 'europe' ? 'sawtooth' : 'triangle',
+            0.014,
+            0,
+            undefined,
+            1350 + introBar * 360,
+            { pan: (idx - 1) * 0.45, attack: 0.06, reverb: 0.6 }
+          );
+        });
+      }
+      // Teaser melodic arpeggio rising across bars
+      const arpNote = chorusChord[beat % chorusChord.length] + 12 + semi;
+      this.playTone(
+        this.midiToFreq(arpNote),
+        stepDur * 0.9,
+        song.arpWave,
+        0.013 + introBar * 0.0025,
+        0,
+        undefined,
+        2400 + introBar * 450,
+        { pan: beat % 2 === 0 ? -0.35 : 0.35, reverb: 0.35, delaySend: 0.3 }
+      );
+      // Driving bass pedal
+      if (beat === 0 || beat === 4) {
+        this.playTone(
+          this.midiToFreq(chorusChord[0] - 12 + semi),
+          stepDur * 1.4,
+          song.bassWave,
+          0.044,
+          0,
+          undefined,
+          760 + introBar * 180,
+          { q: 3.4, attack: 0.006 }
+        );
+      }
+      // Build-up percussion leading into Bar 1 of Aメロ!
+      if (introBar >= 1 && (beat === 0 || beat === 4)) this.playDrumKick(0.072);
+      if (introBar === 2 && beat === 4) this.playDrumSnare(0.042);
+      if (introBar === 3) {
+        this.playDrumSnare(0.032 + beat * 0.0045);
+        this.playHiHat(beat === 6, 0.016);
+      } else if (beat % 2 === 0) {
+        this.playHiHat(false, 0.012);
+      }
+      return;
+    }
+
+    const step = (stepRaw - 32) % 256; // 32 bars × 8 eighth-notes per bar!
     const sectionIdx = Math.floor(step / 64) as 0 | 1 | 2 | 3; // A -> B -> Chorus -> Bridge
     const stepInSection = step % 64;
     const barIdx = Math.floor(stepInSection / 8);
@@ -1090,101 +1307,146 @@ export class SoundEngine {
 
     const section = song.sections[sectionIdx];
     const chord = section.chords[barIdx];
-    const semi = mode === 'race_final' ? 1 : 0; // +1 semitone key-up on Final Lap!
     const isChorus = sectionIdx === 2;
     const isBridge = sectionIdx === 3;
-    const stepDur = (60 / (song.bpm * (mode === 'race_final' ? 1.2 : 1.0))) * 0.48;
 
-    // Crash cymbal on the downbeat of every 8-bar section transition!
+    // Crash cymbal on every 8-bar section transition!
     if (stepInSection === 0) {
-      this.playCrash(isChorus ? 0.048 : 0.03);
+      this.playCrash(isChorus ? 0.052 : 0.032);
     }
 
-    // ── Track 1: Lead Melody ──
+    // ── Track 1: Expressive Lead Melody (vibrato + punchy attack + chorus double!) ──
     const leadNote = section.lead[stepInSection];
     if (leadNote > 0) {
-      const vol = isChorus ? 0.036 : isBridge ? 0.028 : 0.031;
+      const vol = isChorus ? 0.042 : isBridge ? 0.031 : 0.035;
       const cutoff =
         song.flavorMode === 'americas'
-          ? 2800
+          ? 3400
           : song.flavorMode === 'europe'
-            ? 2400
-            : 3400;
-      this.playTone(this.midiToFreq(leadNote + semi), stepDur * 1.45, song.leadWave, vol, 0, undefined, cutoff);
+            ? 2700
+            : 3800;
+      const freq = this.midiToFreq(leadNote + semi);
+      this.playTone(freq, stepDur * 1.55, song.leadWave, vol, 0, undefined, cutoff, {
+        pan: -0.05,
+        vibratoHz: 5.6,
+        vibratoDepth: isChorus ? 5.2 : 3.2,
+        attack: 0.01,
+        reverb: isChorus ? 0.42 : 0.28,
+        delaySend: isChorus ? 0.28 : 0.16,
+      });
+      // Slight detuned unison sheen on chorus so main theme sings!
+      if (isChorus) {
+        this.playTone(freq, stepDur * 1.4, 'triangle', 0.018, 0, undefined, cutoff, {
+          pan: 0.22,
+          detune: 7,
+          reverb: 0.35,
+        });
+      }
       // Octave sparkle on chorus in Asia/Star
       if (isChorus && (song.flavorMode === 'asia' || song.flavorMode === 'star')) {
-        this.playTone(this.midiToFreq(leadNote + semi + 12), stepDur * 0.85, 'triangle', 0.012);
+        this.playTone(this.midiToFreq(leadNote + semi + 12), stepDur * 0.85, 'triangle', 0.013, 0, undefined, undefined, {
+          pan: 0.38,
+          delaySend: 0.32,
+        });
       }
     }
 
-    // ── Track 2: Counter-Melody / Harmony ──
+    // ── Track 2: Counter-Melody / Harmony (panned left for wide mix) ──
     const counterNote = section.counter[stepInSection];
     if (counterNote > 0 && (mode !== 'garage' || beat % 2 === 0)) {
       this.playTone(
         this.midiToFreq(counterNote + semi),
-        stepDur * 1.5,
+        stepDur * 1.55,
         song.counterWave,
-        isChorus ? 0.02 : 0.014,
+        isChorus ? 0.022 : 0.016,
         0,
         undefined,
-        2100
+        2400,
+        { pan: -0.46, vibratoHz: 4.8, vibratoDepth: 2.2, reverb: 0.36 }
       );
     }
 
-    // ── Track 3: Groovy Bassline ──
+    // ── Track 3: Groovy Filtered Bassline (dynamic resonant lowpass envelope!) ──
     const bassRoot = chord[0] - 12 + semi;
     const bassOff = section.bassPattern[beat];
     if (beat === 0 || bassOff > 0) {
       const bMidi = bassRoot + (beat === 0 ? 0 : bassOff);
+      const bCutoff = song.flavorMode === 'americas' ? 1150 : isChorus ? 980 : 760;
       this.playTone(
         this.midiToFreq(bMidi),
-        stepDur * 0.92,
+        stepDur * 0.94,
         song.bassWave,
-        mode === 'garage' ? 0.05 : 0.044,
+        mode === 'garage' ? 0.054 : 0.052,
         0,
         undefined,
-        song.flavorMode === 'americas' ? 920 : 680
+        bCutoff,
+        { q: isChorus ? 4.2 : 3.2, attack: 0.005, pan: 0 }
       );
+      // Warm sub-bass body underneath on strong beats
+      if (beat === 0 || beat === 4) {
+        this.playTone(this.midiToFreq(bMidi - 12), stepDur * 1.15, 'sine', 0.032, 0, undefined, undefined, {
+          attack: 0.006,
+        });
+      }
     }
 
-    // ── Track 4: Chord Arpeggio / Rhythmic Comping ──
+    // ── Track 4: Chord Arpeggio / Brass Stabs / Electric Piano Comping (panned right/wide) ──
     const arpMidi = chord[beat % chord.length] + 12 + semi;
     if (song.flavorMode === 'citypop') {
-      // Smooth electric-piano off-beat chord stab
       if (beat === 0 || beat === 3 || beat === 6) {
-        chord.forEach((n) => {
-          this.playTone(this.midiToFreq(n + semi), stepDur * 2.1, 'triangle', 0.013);
+        chord.forEach((n, idx) => {
+          this.playTone(this.midiToFreq(n + semi), stepDur * 2.3, 'triangle', 0.015, 0, undefined, 2600, {
+            pan: -0.35 + idx * 0.25,
+            reverb: 0.42,
+            delaySend: 0.18,
+          });
         });
       }
     } else if (song.flavorMode === 'americas' && (beat === 0 || beat === 3 || beat === 6)) {
-      // Punchy brass stab chords!
-      chord.forEach((n) => {
-        this.playTone(this.midiToFreq(n + 12 + semi), stepDur * 0.95, 'sawtooth', 0.009, 0, undefined, 1900);
+      chord.forEach((n, idx) => {
+        this.playTone(this.midiToFreq(n + 12 + semi), stepDur * 0.98, 'sawtooth', 0.011, 0, undefined, 2300, {
+          pan: -0.42 + idx * 0.28,
+          q: 1.6,
+          reverb: 0.3,
+        });
       });
     } else {
-      // Shimmering arpeggio sparkle
-      this.playTone(this.midiToFreq(arpMidi), stepDur * 0.72, song.arpWave, 0.012, 0, undefined, 2800);
-    }
-
-    // ── Track 5: Regional Flavor Pad / Sustained Strings ──
-    if (beat === 0) {
-      const padVol = song.flavorMode === 'europe' ? 0.012 : 0.008;
-      chord.slice(0, 3).forEach((n) => {
-        this.playTone(this.midiToFreq(n + semi), stepDur * 7.2, 'sine', padVol, 0, undefined, 1500);
+      this.playTone(this.midiToFreq(arpMidi), stepDur * 0.78, song.arpWave, 0.013, 0, undefined, 3200, {
+        pan: beat % 2 === 0 ? 0.52 : -0.42,
+        delaySend: 0.3,
+        reverb: 0.24,
       });
     }
 
-    // ── Track 6: Full Drum Kit (Kick, Snare, Closed/Open Hi-Hat + Fill) ──
+    // ── Track 5: Thick Layered Warm Pad / Strings ──
+    if (beat === 0) {
+      const padVol = song.flavorMode === 'europe' ? 0.016 : isChorus ? 0.014 : 0.01;
+      chord.slice(0, 3).forEach((n, idx) => {
+        const pan = (idx - 1) * 0.62;
+        this.playTone(
+          this.midiToFreq(n + semi),
+          stepDur * 7.6,
+          song.flavorMode === 'europe' ? 'sawtooth' : 'sine',
+          padVol,
+          0,
+          undefined,
+          song.flavorMode === 'europe' ? 1450 : 1800,
+          { pan, attack: 0.08, reverb: 0.58, detune: idx === 0 ? -5 : idx === 2 ? 5 : 0 }
+        );
+      });
+    }
+
+    // ── Track 6: Full Drum Kit (Kick, Snare, Closed/Open Hi-Hat + Section Fills) ──
     const isFillBar = barIdx === 7 && beat >= 4;
     if (section.kick[beat]) {
-      this.playDrumKick(mode === 'garage' ? 0.06 : 0.088);
+      this.playDrumKick(mode === 'garage' ? 0.068 : isChorus ? 0.105 : 0.094);
     }
     if (section.snare[beat] || (isFillBar && beat % 2 === 1)) {
-      this.playDrumSnare(isFillBar ? 0.052 : 0.042);
+      this.playDrumSnare(isFillBar ? 0.056 : isChorus ? 0.05 : 0.044);
     }
     const hatCode = section.hat[beat];
     if (hatCode > 0 || (mode === 'race_final' && beat % 2 === 1)) {
-      this.playHiHat(hatCode === 2, mode === 'garage' ? 0.012 : 0.018);
+      this.playHiHat(hatCode === 2, mode === 'garage' ? 0.014 : isChorus ? 0.022 : 0.018);
     }
   }
 

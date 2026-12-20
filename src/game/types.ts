@@ -199,6 +199,8 @@ export interface GliderDef {
   accentColor: string;
 }
 
+export type RaceMode = 'single' | 'gp';
+
 export interface RoomSettings {
   courseId: CourseId;
   timeOfDay: TimeOfDay;
@@ -206,6 +208,7 @@ export interface RoomSettings {
   cpuCount: number; // 0..7
   cpuDifficulty: CpuDifficulty;
   itemsEnabled: boolean;
+  raceMode: RaceMode;
 }
 
 export interface PlayerLobbyInfo {
@@ -247,6 +250,7 @@ export interface KartState {
   steerAngle: number;
   grounded: boolean;
   gliding: boolean;
+  rampJumpPending?: boolean;
 
   // Drift & Mini-Turbo
   drifting: boolean;
@@ -495,6 +499,22 @@ export interface GeoLoadProgress {
 
 // ── PeerJS / WebSocket Relay Wire Protocol ──
 
+export interface GpStanding {
+  id: string;
+  name: string;
+  color: string;
+  totalPoints: number;
+  lastPoints: number;
+  totalTimeMs: number | null;
+  lastRank: number;
+  lastFinishTimeMs: number | null;
+  isLocal: boolean;
+  isCpu: boolean;
+  chassisId: ChassisId;
+  tireId: TireId;
+  gliderId: GliderId;
+}
+
 export type NetMessage =
   | { type: 'ping'; ts: number }
   | { type: 'pong'; ts: number }
@@ -516,7 +536,22 @@ export type NetMessage =
       ready: boolean;
       name?: string;
     }
-  | { type: 'start_race'; settings: RoomSettings; players: PlayerLobbyInfo[]; seed: number }
+  | {
+      type: 'start_race';
+      settings: RoomSettings;
+      players: PlayerLobbyInfo[];
+      seed: number;
+      gpCourseIdx?: number;
+      gpStandings?: GpStanding[];
+    }
+  | {
+      type: 'gp_advance';
+      settings: RoomSettings;
+      players: PlayerLobbyInfo[];
+      gpCourseIdx: number;
+      gpStandings: GpStanding[];
+      seed: number;
+    }
   | {
       type: 'kart_sync';
       id: string;

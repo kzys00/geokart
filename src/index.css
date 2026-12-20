@@ -131,6 +131,22 @@
   animation: gkw-bubble-float 3.2s ease-in-out infinite;
 }
 
+@keyframes gkw-row-slide {
+  0% {
+    opacity: 0;
+    transform: translateY(-14px) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.gkw-row-slide {
+  opacity: 0;
+  animation: gkw-row-slide 0.42s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .final-lap-pulse,
   .rank-pop,
@@ -139,5 +155,10 @@
   .gkw-logo-float,
   .gkw-bubble-float {
     animation: none !important;
+  }
+  .gkw-row-slide {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
   }
 }

@@ -390,7 +390,6 @@ export function WorldMapSelect({
 }: WorldMapSelectProps) {
   const [region, setRegion] = useState<WorldRegion>('all');
   const [rulesOpen, setRulesOpen] = useState(false);
-  const [modeLabel, setModeLabel] = useState<'GP / 3 RACES' | 'POINT TO POINT'>('GP / 3 RACES');
 
   const selectedCourse = getCourse(roomSettings.courseId);
   const selectedCity = getCity(selectedCourse.cityId);
@@ -445,24 +444,33 @@ export function WorldMapSelect({
           </div>
         </div>
 
-        {/* TOP-RIGHT: Yellow Angled Mode Badge + Compact Rules Button */}
-        <div className="absolute top-4 right-5 z-20 flex items-center gap-2.5">
+        {/* TOP-RIGHT: Real Race Mode Badge (SINGLE vs GP / 3 RACES) + Compact Rules Button */}
+        <div className="absolute top-5 right-6 z-20 flex items-center gap-3">
           <button
             type="button"
             onClick={() => setRulesOpen((v) => !v)}
-            className="h-10 px-3.5 rounded-lg bg-slate-950/90 hover:bg-slate-800 border border-white/25 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer shadow-lg"
+            className="h-11 px-4 rounded-xl bg-slate-950/85 backdrop-blur-md hover:bg-slate-800 border border-white/25 text-white text-xs font-black flex items-center gap-2 cursor-pointer shadow-lg"
           >
             <SlidersHorizontal className="w-4 h-4 text-sky-400" />
             ルール・時間帯
           </button>
           <button
             type="button"
-            onClick={() =>
-              setModeLabel((m) => (m === 'GP / 3 RACES' ? 'POINT TO POINT' : 'GP / 3 RACES'))
-            }
-            className="chamfer-btn h-10 px-5 bg-amber-300 hover:bg-amber-200 text-slate-950 font-display font-black italic text-sm md:text-base tracking-wide shadow-[0_6px_16px_rgba(0,0,0,0.45)] cursor-pointer whitespace-nowrap"
+            disabled={!isHost}
+            onClick={() => {
+              soundEngine.playClick();
+              onUpdateSettings({
+                ...roomSettings,
+                raceMode: roomSettings.raceMode === 'gp' ? 'single' : 'gp',
+              });
+            }}
+            className={`chamfer-btn h-11 px-6 font-display font-black italic text-sm md:text-base tracking-wide shadow-[0_6px_16px_rgba(0,0,0,0.45)] cursor-pointer disabled:cursor-default whitespace-nowrap transition-colors ${
+              roomSettings.raceMode === 'gp'
+                ? 'bg-amber-300 hover:bg-amber-200 text-slate-950'
+                : 'bg-sky-400 hover:bg-sky-300 text-slate-950'
+            }`}
           >
-            {modeLabel}
+            {roomSettings.raceMode === 'gp' ? 'GP / 3 RACES' : 'SINGLE RACE'}
           </button>
         </div>
 

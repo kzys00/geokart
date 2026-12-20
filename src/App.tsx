@@ -13,6 +13,7 @@ import {
   saveSettings,
 } from './game/catalog';
 import { buildFallbackTrackSync, loadCourseGeoData } from './game/geoEngine';
+import { applyRaceToGpStandings, getGpCourseSequence } from './game/gp';
 import { getCity, getCourse } from './game/worlds';
 import { PeerRoomManager } from './net/peerManager';
 import type {
@@ -22,6 +23,7 @@ import type {
   GameSettings,
   GeoLoadProgress,
   GliderId,
+  GpStanding,
   NetMessage,
   PlayerLobbyInfo,
   PlayMode,
@@ -38,6 +40,7 @@ const INITIAL_ROOM_SETTINGS: RoomSettings = {
   cpuCount: 3,
   cpuDifficulty: 'normal',
   itemsEnabled: true,
+  raceMode: 'single',
 };
 
 const INITIAL_HUD: RaceHudState = {
@@ -145,6 +148,8 @@ export default function App() {
   const [raceSessionId, setRaceSessionId] = useState(1);
   const [hud, setHud] = useState<RaceHudState>(INITIAL_HUD);
   const [results, setResults] = useState<RaceResultEntry[]>([]);
+  const [gpCourseIdx, setGpCourseIdx] = useState(0);
+  const [gpStandings, setGpStandings] = useState<GpStanding[]>([]);
 
   const peerManagerRef = useRef<PeerRoomManager | null>(null);
   const raceNetHandlerRef = useRef<((msg: NetMessage) => void) | null>(null);
@@ -240,13 +245,18 @@ export default function App() {
         setRoomSettings(s);
         setLocalPlayerId(lid);
       },
-      onRaceStart: (s, p) => {
+      onRaceStart: (s, p, _seed, incomingGpIdx = 0, incomingGpStandings = []) => {
+        setGpCourseIdx(incomingGpIdx);
+        setGpStandings(incomingGpStandings);
+        setRoomSettings(s);
         launchRace(s, p);
       },
       onRaceMessage: (msg) => {
         raceNetHandlerRef.current?.(msg);
       },
       onReturnToLobby: () => {
+        setGpCourseIdx(0);
+        setGpStandings([]);
         setScreen('lobby');
       },
     });
@@ -344,10 +354,45 @@ export default function App() {
   const handleStartRace = () => {
     soundEngine.unlock();
     soundEngine.playClick();
+    if (roomSettings.raceMode === 'gp') {
+      const cityId = getCourse(roomSettings.courseId).cityId;
+      const firstCourse = getGpCourseSequence(cityId)[0] ?? roomSettings.courseId;
+      const gpSettings: RoomSettings = { ...roomSettings, courseId: firstCourse, raceMode: 'gp' };
+      setRoomSettings(gpSettings);
+      setGpCourseIdx(0);
+      setGpStandings([]);
+      if (playMode === 'host') {
+        peerManagerRef.current?.updateHostSettings(gpSettings);
+        peerManagerRef.current?.hostStartRace(0, []);
+      } else {
+        launchRace(gpSettings, lobbyPlayers);
+      }
+      return;
+    }
+    setGpCourseIdx(0);
+    setGpStandings([]);
     if (playMode === 'host') {
-      peerManagerRef.current?.hostStartRace();
+      peerManagerRef.current?.hostStartRace(0, []);
     } else {
       launchRace(roomSettings, lobbyPlayers);
+    }
+  };
+
+  const handleNextGpCourse = () => {
+    soundEngine.unlock();
+    soundEngine.playClick();
+    const cityId = getCourse(roomSettings.courseId).cityId;
+    const seq = getGpCourseSequence(cityId);
+    const nextIdx = gpCourseIdx + 1;
+    const nextCourseId = seq[nextIdx];
+    if (!nextCourseId) return;
+    const nextSettings: RoomSettings = { ...roomSettings, courseId: nextCourseId, raceMode: 'gp' };
+    setRoomSettings(nextSettings);
+    setGpCourseIdx(nextIdx);
+    if (playMode === 'host') {
+      peerManagerRef.current?.hostAdvanceGpCourse(nextCourseId, nextIdx, gpStandings);
+    } else {
+      launchRace(nextSettings, lobbyPlayers);
     }
   };
 
@@ -356,6 +401,8 @@ export default function App() {
     peerManagerRef.current = null;
     setRoomId('');
     setIsReady(false);
+    setGpCourseIdx(0);
+    setGpStandings([]);
     setScreen('title');
   };
 
@@ -449,6 +496,9 @@ export default function App() {
             onHudUpdate={setHud}
             onRaceFinish={(res) => {
               setResults(res);
+              if (roomSettings.raceMode === 'gp') {
+                setGpStandings((prev) => applyRaceToGpStandings(prev, res));
+              }
               setScreen('gameover');
             }}
             onSendNet={(msg) => peerManagerRef.current?.sendRaceMessage(msg)}
@@ -470,6 +520,8 @@ export default function App() {
           onResume={() => setScreen('playing')}
           onRestart={() => launchRace(roomSettings, lobbyPlayers, true)}
           onReturnGarage={() => {
+            setGpCourseIdx(0);
+            setGpStandings([]);
             if (playMode === 'host') peerManagerRef.current?.sendReturnToLobby();
             setScreen('lobby');
           }}
@@ -480,8 +532,23 @@ export default function App() {
       {screen === 'gameover' && (
         <ResultsModal
           results={results}
-          onPlayAgain={() => launchRace(roomSettings, lobbyPlayers, true)}
+          raceMode={roomSettings.raceMode}
+          cityNameJa={getCity(getCourse(roomSettings.courseId).cityId).nameJa}
+          courseNameJa={getCourse(roomSettings.courseId).nameJa}
+          gpCourseIdx={gpCourseIdx}
+          gpStandings={gpStandings}
+          isHost={playMode === 'solo' || playMode === 'host'}
+          onNextGpCourse={handleNextGpCourse}
+          onPlayAgain={() => {
+            if (roomSettings.raceMode === 'gp') {
+              handleStartRace();
+            } else {
+              launchRace(roomSettings, lobbyPlayers, true);
+            }
+          }}
           onReturnGarage={() => {
+            setGpCourseIdx(0);
+            setGpStandings([]);
             if (playMode === 'host') peerManagerRef.current?.sendReturnToLobby();
             setScreen('lobby');
           }}

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { CityVisualPalette } from './cityPalettes';
 import type { CityArchStyle, TimeOfDay } from './types';
 
 function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
@@ -97,13 +98,17 @@ export function createAsphaltTextures(maxAniso = 8): RoadTextureBundle {
   };
 }
 
-/** Red-and-white racing curb texture with slight tire scuffing */
-export function createCurbTexture(maxAniso = 8): THREE.CanvasTexture {
+/** City-themed alternating racing curb texture with soft rounded shading */
+export function createCurbTexture(
+  maxAniso = 8,
+  primaryHex = '#ef5350',
+  secondaryHex = '#f8fafc'
+): THREE.CanvasTexture {
   const [canvas, ctx] = makeCanvas(128, 256);
   for (let y = 0; y < 256; y += 64) {
-    ctx.fillStyle = (y / 64) % 2 === 0 ? '#ef233c' : '#f8fafc';
+    ctx.fillStyle = (y / 64) % 2 === 0 ? primaryHex : secondaryHex;
     ctx.fillRect(0, y, 128, 64);
-    ctx.fillStyle = 'rgba(0,0,0,0.12)';
+    ctx.fillStyle = 'rgba(0,0,0,0.08)';
     ctx.fillRect(0, y + 58, 128, 6);
   }
   return finalizeTexture(canvas, 1, 1, true, maxAniso);
@@ -363,13 +368,14 @@ export function createShellCarapaceTexture(kind: 'green_shell' | 'red_shell'): T
   return tex;
 }
 
-/** Procedural city facade generator (glass curtain walls, stone, brick, machiya, terracotta, neon!) */
+/** Procedural cozy semi-flat city facade generator driven by Step 0 CityVisualPalette */
 export function createFacadeTexture(
   archStyle: CityArchStyle,
   kind: 'skyscraper' | 'commercial' | 'residential',
   timeOfDay: TimeOfDay,
   variant: number,
-  accentColor: string
+  accentColor: string,
+  palette?: CityVisualPalette
 ): THREE.CanvasTexture {
   const [canvas, ctx] = makeCanvas(256, 256);
   const isNight = timeOfDay === 'night';
@@ -422,50 +428,68 @@ export function createFacadeTexture(
   };
 
   const palettes = isNight ? palettesNight : palettesDay;
-  const wallColor = palettes[archStyle][variant % palettes[archStyle].length];
+  const wallColor = palette
+    ? palette.wallPalette[variant % palette.wallPalette.length]
+    : palettes[archStyle][variant % palettes[archStyle].length];
   ctx.fillStyle = wallColor;
   ctx.fillRect(0, 0, 256, 256);
 
-  // Clean semi-flat modern facade bands (reduced visual clutter so road stays #1)
-  ctx.fillStyle = isNight ? 'rgba(0,0,0,0.06)' : 'rgba(15,23,42,0.035)';
+  // Subtle top cornice shadow for cozy toy-like miniature separation
+  if (isNight) {
+    ctx.fillStyle = 'rgba(15,23,42,0.28)';
+    ctx.fillRect(0, 0, 256, 256);
+  }
+  ctx.fillStyle = isNight ? 'rgba(0,0,0,0.08)' : 'rgba(15,23,42,0.04)';
+  ctx.fillRect(0, 0, 256, 12);
   for (let x = 0; x < 256; x += 64) {
     ctx.fillRect(x, 0, 2, 256);
   }
 
-  // Calm rhythmic window grid
+  // Soft, friendly rounded window grid
   const cols = kind === 'skyscraper' ? 6 : kind === 'commercial' ? 4 : 3;
   const rows = kind === 'skyscraper' ? 8 : kind === 'commercial' ? 5 : 4;
   const cw = 256 / cols;
   const ch = 256 / rows;
+  const winDay = palette?.windowDayColor ?? '#8bb0cf';
+  const winLit = palette?.windowLitColor ?? '#fde68a';
 
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
       const litRoll = ((r * 31 + c * 17 + variant * 13) % 100) / 100;
-      const isLit = isNight ? litRoll > 0.5 : isSunset ? litRoll > 0.72 : false;
+      const isLit = isNight ? litRoll > 0.48 : isSunset ? litRoll > 0.68 : false;
 
       if (kind === 'skyscraper') {
         ctx.fillStyle = isLit
-          ? litRoll > 0.86
+          ? litRoll > 0.87
             ? accentColor
-            : '#fde68a'
+            : winLit
           : isNight
-            ? '#0f172a'
-            : '#8bb0cf';
+            ? '#132033'
+            : winDay;
       } else {
-        ctx.fillStyle = isLit ? '#fde68a' : isNight ? '#1e293b' : '#94adc2';
+        ctx.fillStyle = isLit ? winLit : isNight ? '#1c2a40' : winDay;
       }
       const padX = Math.max(5, cw * 0.22);
       const padY = Math.max(5, ch * 0.26);
-      ctx.fillRect(c * cw + padX, r * ch + padY, cw - padX * 2, ch - padY * 2);
+      const wx = c * cw + padX;
+      const wy = r * ch + padY;
+      const ww = cw - padX * 2;
+      const wh = ch - padY * 2;
+      const rad = Math.min(5, ww * 0.22, wh * 0.22);
+      ctx.beginPath();
+      ctx.roundRect(wx, wy, ww, wh, rad);
+      ctx.fill();
     }
   }
 
   // Subtle single accent plinth band for commercial blocks
-  if (kind === 'commercial' && (archStyle === 'neon_glass' || archStyle === 'taipei_neon' || archStyle === 'asia_led' || archStyle === 'art_deco')) {
+  if (kind === 'commercial') {
     ctx.fillStyle = accentColor;
+    ctx.globalAlpha = 0.72;
     ctx.fillRect(0, 224, 256, 8);
-    ctx.fillStyle = '#0f172a';
-    ctx.fillRect(0, 234, 256, 22);
+    ctx.globalAlpha = 1.0;
+    ctx.fillStyle = isNight ? '#0f172a' : 'rgba(15,23,42,0.18)';
+    ctx.fillRect(0, 232, 256, 24);
   }
 
   return finalizeTexture(canvas, 0.055, kind === 'skyscraper' ? 0.038 : 0.055, true, 4);

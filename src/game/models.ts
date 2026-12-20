@@ -1,6 +1,12 @@
 import * as THREE from 'three';
 import { getChassis, getGlider, getTire } from './catalog';
-import { minDistToTrackCenterline } from './geoEngine';
+import { getCityPalette } from './cityPalettes';
+import {
+  minDistToTrackCenterline,
+  RAMP_LENGTH,
+  RAMP_SLOPE_DEG,
+  RAMP_WIDTH_FACTOR,
+} from './geoEngine';
 import {
   createAsphaltTextures,
   createBoostPadTexture,
@@ -591,61 +597,12 @@ export function buildKartMesh(
     wheels.push(wMesh);
   }
 
-  // Deployable Glider Wing
+  // Parachute/glider removed: keep empty hidden group for rig compatibility
+  void glider;
+  void gliderId;
   const gliderGroup = new THREE.Group();
-  gliderGroup.position.set(0, 2.0, -0.15);
   gliderGroup.visible = false;
   root.add(gliderGroup);
-
-  const sailMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(glider.sailColor),
-    side: THREE.DoubleSide,
-    roughness: 0.35,
-    metalness: gliderId === 'gold_paraglider' ? 0.65 : 0.2,
-    emissive: new THREE.Color(glider.accentColor),
-    emissiveIntensity: gliderId === 'cyber_delta' ? 0.35 : 0.08,
-  });
-  const gliderTrimMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(glider.trimColor),
-    metalness: 0.55,
-    roughness: 0.28,
-  });
-
-  if (gliderId === 'cloud_kite') {
-    const sail = new THREE.Mesh(new THREE.CylinderGeometry(1.75, 1.75, 0.06, 16, 1, false, 0, Math.PI), sailMat);
-    sail.rotation.z = Math.PI / 2;
-    sail.rotation.y = Math.PI / 2;
-    sail.scale.set(0.85, 1.15, 0.4);
-    gliderGroup.add(sail);
-  } else if (gliderId === 'cyber_delta') {
-    const shape = new THREE.Shape();
-    shape.moveTo(0, 1.0);
-    shape.lineTo(2.15, -0.8);
-    shape.lineTo(0, -0.35);
-    shape.lineTo(-2.15, -0.8);
-    shape.closePath();
-    const geom = new THREE.ExtrudeGeometry(shape, { depth: 0.06, bevelEnabled: false });
-    geom.rotateX(Math.PI / 2);
-    const wing = new THREE.Mesh(geom, sailMat);
-    gliderGroup.add(wing);
-  } else {
-    const leftWing = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.07, 1.15), sailMat);
-    leftWing.position.set(-0.92, 0.12, 0);
-    leftWing.rotation.z = 0.14;
-    const rightWing = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.07, 1.15), sailMat);
-    rightWing.position.set(0.92, 0.12, 0);
-    rightWing.rotation.z = -0.14;
-    const spar = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 3.6, 8), gliderTrimMat);
-    spar.rotation.z = Math.PI / 2;
-    spar.position.set(0, 0.1, 0.45);
-    gliderGroup.add(leftWing, rightWing, spar);
-  }
-
-  for (const sx of [-0.28, 0.28]) {
-    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 1.25, 6), chromeMat);
-    mast.position.set(sx, -0.58, -0.2);
-    gliderGroup.add(mast);
-  }
 
   // Drift spark meshes behind rear tires
   const driftSparks = new THREE.Group();
@@ -1435,73 +1392,205 @@ export function buildCityLandmark(city: CityMeta, centerX: number, centerZ: numb
       break;
     }
     case 'colosseum': {
-      const ring = new THREE.Mesh(
-        new THREE.CylinderGeometry(36, 36, 24, 24, 1, true),
-        new THREE.MeshStandardMaterial({ color: 0xd9bfa0, side: THREE.DoubleSide, roughness: 0.88 })
-      );
-      ring.position.y = 12;
-      g.add(ring);
+      // Multi-tier Roman Colosseum amphitheatre with arched outer colonnade & inner arena bowl
+      const travMat = new THREE.MeshStandardMaterial({ color: 0xdec7a4, side: THREE.DoubleSide, roughness: 0.86 });
+      const archDarkMat = new THREE.MeshStandardMaterial({ color: 0x4b3d2c, roughness: 0.94 });
+      const arenaMat = new THREE.MeshStandardMaterial({ color: 0xc9ab7c, roughness: 0.92 });
+      const floor = new THREE.Mesh(new THREE.CylinderGeometry(35, 35, 1.2, 28), arenaMat);
+      floor.position.y = 0.6;
+      const outerLow = new THREE.Mesh(new THREE.CylinderGeometry(38, 39, 14, 28, 1, true), travMat);
+      outerLow.position.y = 7;
+      const outerTop = new THREE.Mesh(new THREE.CylinderGeometry(37, 38, 12, 28, 1, true), travMat);
+      outerTop.position.y = 19;
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(37.5, 1.6, 8, 28), travMat);
+      rim.rotation.x = Math.PI / 2;
+      rim.position.y = 25;
+      g.add(floor, outerLow, outerTop, rim);
+      // 18 rhythmic arch recesses around outer facade
+      for (let i = 0; i < 18; i++) {
+        const ang = (i / 18) * Math.PI * 2;
+        const arch = new THREE.Mesh(new THREE.BoxGeometry(3.2, 6.2, 1.2), archDarkMat);
+        arch.position.set(Math.sin(ang) * 38.2, 9.5, Math.cos(ang) * 38.2);
+        arch.rotation.y = ang;
+        const arch2 = arch.clone();
+        arch2.position.y = 18.5;
+        g.add(arch, arch2);
+      }
       break;
     }
     case 'sagrada_spires': {
+      // Iconic Sagrada Familia nave + 4 ornate tapered sandstone spires + golden finials + rose window
+      const warmStone = new THREE.MeshStandardMaterial({ color: 0xe2c7a2, roughness: 0.85 });
+      const nave = new THREE.Mesh(new THREE.BoxGeometry(46, 24, 26), warmStone);
+      nave.position.y = 12;
+      const facade = new THREE.Mesh(new THREE.BoxGeometry(36, 30, 8), warmStone);
+      facade.position.set(0, 15, 12);
+      const rose = new THREE.Mesh(
+        new THREE.CircleGeometry(4.6, 16),
+        new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
+      );
+      rose.position.set(0, 18, 16.2);
+      const centerSpire = new THREE.Mesh(new THREE.ConeGeometry(6.8, 66, 8), warmStone);
+      centerSpire.position.set(0, 52, -2);
+      const centerCross = new THREE.Mesh(new THREE.BoxGeometry(4.2, 4.2, 1.4), goldMat);
+      centerCross.position.set(0, 87, -2);
+      g.add(nave, facade, rose, centerSpire, centerCross);
       for (let i = 0; i < 4; i++) {
-        const sp = new THREE.Mesh(new THREE.ConeGeometry(4.6, 52 + (i % 2) * 14, 8), stoneMat);
-        sp.position.set((i - 1.5) * 11, 26 + (i % 2) * 7, 0);
-        g.add(sp);
+        const h = 54 + (i === 1 || i === 2 ? 16 : 0);
+        const sp = new THREE.Mesh(new THREE.ConeGeometry(4.2, h, 8), warmStone);
+        sp.position.set((i - 1.5) * 10.5, 18 + h * 0.5, 12);
+        const fin = new THREE.Mesh(new THREE.SphereGeometry(1.4, 8, 6), goldMat);
+        fin.position.set((i - 1.5) * 10.5, 18 + h + 0.6, 12);
+        g.add(sp, fin);
       }
       break;
     }
     case 'brandenburg': {
+      // Neoclassical Brandenburg Gate: plinth, 6 fluted columns, entablature & golden Quadriga
+      const base = new THREE.Mesh(new THREE.BoxGeometry(50, 2.4, 18), stoneMat);
+      base.position.y = 1.2;
+      g.add(base);
       for (let i = 0; i < 6; i++) {
-        const col = new THREE.Mesh(new THREE.CylinderGeometry(1.8, 2.0, 22, 10), stoneMat);
-        col.position.set((i - 2.5) * 7, 11, 0);
+        const col = new THREE.Mesh(new THREE.CylinderGeometry(1.9, 2.2, 24, 12), stoneMat);
+        col.position.set((i - 2.5) * 7.6, 13.5, 0);
         g.add(col);
       }
-      const roof = new THREE.Mesh(new THREE.BoxGeometry(44, 7, 14), stoneMat);
-      roof.position.y = 25;
-      const quad = new THREE.Mesh(new THREE.SphereGeometry(5, 10, 8), goldMat);
-      quad.position.y = 33;
-      g.add(roof, quad);
+      const entablature = new THREE.Mesh(new THREE.BoxGeometry(48, 6.2, 15.5), stoneMat);
+      entablature.position.y = 28;
+      const attic = new THREE.Mesh(new THREE.BoxGeometry(30, 4.5, 12), stoneMat);
+      attic.position.y = 33.2;
+      const copperGreen = new THREE.MeshStandardMaterial({ color: 0x3f8f7b, metalness: 0.45, roughness: 0.4 });
+      const chariot = new THREE.Mesh(new THREE.BoxGeometry(10, 4.5, 5), copperGreen);
+      chariot.position.y = 37.5;
+      const victoria = new THREE.Mesh(new THREE.ConeGeometry(2.6, 9, 8), copperGreen);
+      victoria.position.y = 43.2;
+      g.add(entablature, attic, chariot, victoria);
       break;
     }
     case 'golden_gate': {
-      for (const sx of [-30, 30]) {
-        const tower = new THREE.Mesh(new THREE.BoxGeometry(4.6, 70, 8), metalRed);
-        tower.position.set(sx, 35, 0);
-        const cross = new THREE.Mesh(new THREE.BoxGeometry(4.8, 4.2, 8.8), metalRed);
-        cross.position.set(sx, 52, 0);
-        g.add(tower, cross);
+      // Signature International Orange twin Art Deco towers, roadway & graceful catenary cables
+      const ggOrange = new THREE.MeshStandardMaterial({ color: 0xc0362c, roughness: 0.62, metalness: 0.18 });
+      for (const sx of [-32, 32]) {
+        const tower = new THREE.Mesh(new THREE.BoxGeometry(5.2, 74, 9.5), ggOrange);
+        tower.position.set(sx, 37, 0);
+        for (const cy of [34, 48, 62]) {
+          const cross = new THREE.Mesh(new THREE.BoxGeometry(5.8, 3.8, 12), ggOrange);
+          cross.position.set(sx, cy, 0);
+          g.add(cross);
+        }
+        g.add(tower);
       }
-      const deck = new THREE.Mesh(new THREE.BoxGeometry(108, 3, 9), metalRed);
+      const deck = new THREE.Mesh(new THREE.BoxGeometry(114, 3.2, 10), ggOrange);
       deck.position.y = 22;
       g.add(deck);
-      // Catenary suspension cables
       const cableCurve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(-54, 24, 0),
-        new THREE.Vector3(-30, 68, 0),
+        new THREE.Vector3(-57, 24, 0),
+        new THREE.Vector3(-32, 72, 0),
         new THREE.Vector3(0, 32, 0),
-        new THREE.Vector3(30, 68, 0),
-        new THREE.Vector3(54, 24, 0),
+        new THREE.Vector3(32, 72, 0),
+        new THREE.Vector3(57, 24, 0),
       ]);
-      g.add(new THREE.Mesh(new THREE.TubeGeometry(cableCurve, 32, 0.7, 6, false), metalRed));
+      g.add(new THREE.Mesh(new THREE.TubeGeometry(cableCurve, 36, 0.85, 6, false), ggOrange));
       break;
     }
     case 'opera_house': {
-      for (let i = 0; i < 4; i++) {
-        const sail = new THREE.Mesh(new THREE.ConeGeometry(16 - i * 1.5, 36 - i * 4, 4), whiteMat);
-        sail.position.set((i - 1.5) * 14, 15, (i % 2) * 8);
-        sail.rotation.z = -0.25;
+      // Sydney Opera House billowing white shell sails over a wide sandstone harbour podium
+      const plinth = new THREE.Mesh(new THREE.BoxGeometry(70, 5.5, 34), stoneMat);
+      plinth.position.y = 2.75;
+      g.add(plinth);
+      const sailDefs: Array<[number, number, number, number, number]> = [
+        [-20, 12, 2, 13, 28],
+        [-8, 17, 4, 16, 38],
+        [6, 15, -2, 14, 34],
+        [19, 11, -3, 12, 25],
+      ];
+      for (const [sx, sy, sz, rad, h] of sailDefs) {
+        const sail = new THREE.Mesh(new THREE.ConeGeometry(rad, h, 4), whiteMat);
+        sail.scale.set(0.75, 1.0, 1.25);
+        sail.position.set(sx, sy + 2.5, sz);
+        sail.rotation.z = -0.34;
         g.add(sail);
       }
+      break;
+    }
+    case 'namsan_tower': {
+      // N Seoul Tower atop a green pine hill
+      const hillMat = new THREE.MeshStandardMaterial({ color: 0x4d7c4f, roughness: 0.92 });
+      const hill = new THREE.Mesh(new THREE.ConeGeometry(34, 24, 10), hillMat);
+      hill.position.y = 12;
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 4.2, 58, 12), whiteMat);
+      shaft.position.y = 48;
+      const pod = new THREE.Mesh(new THREE.CylinderGeometry(9.2, 7.6, 7.2, 14), new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.45 }));
+      pod.position.y = 66;
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(9.5, 9.5, 2.2, 14), metalRed);
+      band.position.y = 68;
+      const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 1.4, 28, 8), whiteMat);
+      spire.position.y = 84;
+      g.add(hill, shaft, pod, band, spire);
+      break;
+    }
+    case 'windmill_gable': {
+      // Traditional Dutch Windmill + colorful Amsterdam canal gable houses
+      const brickMat = new THREE.MeshStandardMaterial({ color: 0x9c4a32, roughness: 0.88 });
+      const body = new THREE.Mesh(new THREE.CylinderGeometry(5.5, 10.5, 34, 8), brickMat);
+      body.position.y = 17;
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(6.8, 8.5, 8), stoneMat);
+      cap.position.y = 38;
+      const bladeGroup = new THREE.Group();
+      bladeGroup.position.set(0, 32, 7.2);
+      for (let i = 0; i < 4; i++) {
+        const blade = new THREE.Mesh(new THREE.BoxGeometry(2.8, 22, 0.5), whiteMat);
+        blade.rotation.z = (i * Math.PI) / 2 + 0.4;
+        blade.position.set(Math.sin((i * Math.PI) / 2 + 0.4) * 11, Math.cos((i * Math.PI) / 2 + 0.4) * 11, 0);
+        bladeGroup.add(blade);
+      }
+      const gableColors = [0xd97706, 0x1e40af, 0xb91c1c];
+      gableColors.forEach((col, i) => {
+        const hMesh = new THREE.Mesh(
+          new THREE.BoxGeometry(10, 18 + (i % 2) * 5, 10),
+          new THREE.MeshStandardMaterial({ color: col, roughness: 0.85 })
+        );
+        hMesh.position.set(-22 + i * 22, 9 + (i % 2) * 2.5, -18);
+        g.add(hMesh);
+      });
+      g.add(body, cap, bladeGroup);
+      break;
+    }
+    case 'vancouver_sails': {
+      // Canada Place iconic white fabric sails along the waterfront pier
+      const pier = new THREE.Mesh(new THREE.BoxGeometry(72, 6, 22), stoneMat);
+      pier.position.y = 3;
+      g.add(pier);
+      for (let i = 0; i < 5; i++) {
+        const sail = new THREE.Mesh(new THREE.ConeGeometry(8.5, 24, 3), whiteMat);
+        sail.position.set((i - 2) * 12.5, 17, 0);
+        sail.rotation.y = Math.PI / 6;
+        g.add(sail);
+      }
+      break;
+    }
+    case 'miami_tower': {
+      // Pastel Art Deco tiered Miami Freedom/Bayfront tower
+      const pastelCyan = new THREE.MeshStandardMaterial({ color: 0x5eead4, roughness: 0.52 });
+      const pastelCoral = new THREE.MeshStandardMaterial({ color: 0xfda4af, roughness: 0.52 });
+      const base = new THREE.Mesh(new THREE.BoxGeometry(30, 26, 18), whiteMat);
+      base.position.y = 13;
+      const mid = new THREE.Mesh(new THREE.CylinderGeometry(8.5, 10.5, 42, 6), pastelCyan);
+      mid.position.y = 46;
+      const crown = new THREE.Mesh(new THREE.CylinderGeometry(5.2, 8.2, 18, 6), pastelCoral);
+      crown.position.y = 74;
+      const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 1.5, 18, 6), whiteMat);
+      spire.position.y = 90;
+      g.add(base, mid, crown, spire);
       break;
     }
     case 'pyramids': {
       const sandMat = new THREE.MeshStandardMaterial({ color: 0xd4a96a, roughness: 0.9 });
       const capMat = new THREE.MeshStandardMaterial({ color: 0xf4e8c8, roughness: 0.85 });
       const defs = [
-        [0, 0, 42, 54],
-        [-48, -20, 30, 38],
-        [44, -18, 22, 28],
+        [0, 0, 42, 56],
+        [-48, -20, 30, 40],
+        [44, -18, 22, 30],
       ];
       for (const [px, pz, r, h] of defs) {
         const pyr = new THREE.Mesh(new THREE.ConeGeometry(r, h, 4), sandMat);
@@ -1514,17 +1603,33 @@ export function buildCityLandmark(city: CityMeta, centerX: number, centerZ: numb
       }
       break;
     }
-    case 'alpine_peaks':
+    case 'alpine_peaks': {
+      const rockMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.92 });
+      const peak = new THREE.Mesh(new THREE.ConeGeometry(44, 78, 7), rockMat);
+      peak.position.y = 39;
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(19, 32, 7), whiteMat);
+      cap.position.y = 63;
+      const subPeak = new THREE.Mesh(new THREE.ConeGeometry(30, 52, 7), rockMat);
+      subPeak.position.set(-34, 26, -12);
+      const subCap = new THREE.Mesh(new THREE.ConeGeometry(13, 21, 7), whiteMat);
+      subCap.position.set(-34, 42, -12);
+      g.add(peak, cap, subPeak, subCap);
+      break;
+    }
     case 'christ_ridge': {
-      const rockMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.94 });
-      const peak = new THREE.Mesh(new THREE.ConeGeometry(44, 72, 7), rockMat);
-      peak.position.y = 36;
-      const cap = new THREE.Mesh(
-        new THREE.ConeGeometry(18, 28, 7),
-        city.landmarkKind === 'alpine_peaks' ? whiteMat : rockMat
-      );
-      cap.position.y = 58;
-      g.add(peak, cap);
+      // Corcovado green peak topped with iconic outstretched Christ the Redeemer statue silhouette
+      const rockMat = new THREE.MeshStandardMaterial({ color: 0x4b7454, roughness: 0.92 });
+      const peak = new THREE.Mesh(new THREE.ConeGeometry(40, 58, 8), rockMat);
+      peak.position.y = 29;
+      const plinth = new THREE.Mesh(new THREE.BoxGeometry(8, 8, 8), stoneMat);
+      plinth.position.y = 58;
+      const torso = new THREE.Mesh(new THREE.BoxGeometry(4.4, 19, 3.6), whiteMat);
+      torso.position.y = 70;
+      const arms = new THREE.Mesh(new THREE.BoxGeometry(24, 3.2, 2.8), whiteMat);
+      arms.position.y = 76;
+      const head = new THREE.Mesh(new THREE.SphereGeometry(2.2, 8, 6), whiteMat);
+      head.position.y = 81;
+      g.add(peak, plinth, torso, arms, head);
       break;
     }
     default: {
@@ -1578,15 +1683,16 @@ export function buildTrackWorldMesh(
 
   const n = track.points.length;
   const hw = track.roadHalfWidth;
+  const pal = getCityPalette(city.id);
 
-  // Ground plane extended far beyond track to horizon fog (clean matte finish)
-  const groundTex = createGroundTexture(city.groundColor);
+  // Ground plane extended far beyond track to horizon fog (cozy semi-flat matte finish)
+  const groundTex = createGroundTexture(pal.groundColor);
   textures.push(groundTex);
   const ground = new THREE.Mesh(
     trackGeo(new THREE.PlaneGeometry(2400, 2400)),
     trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0xffffff,
+        color: timeOfDay === 'night' ? 0x5c6878 : 0xb2bcb4,
         map: groundTex,
         roughness: 0.96,
         metalness: 0.0,
@@ -1663,7 +1769,7 @@ export function buildTrackWorldMesh(
     roadGeo,
     trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0xffffff,
+        color: new THREE.Color(pal.roadTint),
         map: asphalt.map,
         bumpMap: asphalt.bumpMap,
         bumpScale: 0.015, // ultra-clean flat readability
@@ -1677,7 +1783,7 @@ export function buildTrackWorldMesh(
   roadMesh.receiveShadow = true;
   group.add(roadMesh);
 
-  const curbTex = createCurbTexture(maxAniso);
+  const curbTex = createCurbTexture(maxAniso, pal.curbPrimary, pal.curbSecondary);
   textures.push(curbTex);
   const curbMat = trackMat(
     new THREE.MeshStandardMaterial({ color: 0xffffff, map: curbTex, roughness: 0.88, side: THREE.DoubleSide })
@@ -1838,19 +1944,19 @@ export function buildTrackWorldMesh(
     const tan = trackCurve.getTangentAt(t);
     const flatTan = new THREE.Vector3(tan.x, 0, tan.z).normalize();
 
-    const rampGroup = createWedgeRampGroup(hw * 1.45, 10.5, 17, rampTex);
+    const rampGroup = createWedgeRampGroup(hw * RAMP_WIDTH_FACTOR, RAMP_LENGTH, RAMP_SLOPE_DEG, rampTex);
     rampGroup.position.set(pos.x, pos.y + 0.02, pos.z);
     // Align local +Z strictly along forward road tangent via lookAt quaternion!
     rampGroup.lookAt(pos.x + flatTan.x * 10, pos.y + 0.02, pos.z + flatTan.z * 10);
     group.add(rampGroup);
   }
 
-  // Water Areas (clean calm surface)
+  // Water Areas (clean calm surface tuned to city palette)
   const waterMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: new THREE.Color(city.waterColor),
-      roughness: 0.34,
-      metalness: 0.08,
+      color: new THREE.Color(pal.waterColor),
+      roughness: 0.32,
+      metalness: 0.06,
       side: THREE.DoubleSide,
     })
   );
@@ -1891,8 +1997,10 @@ export function buildTrackWorldMesh(
     group.add(tube);
   }
 
-  // Park Areas
-  const parkMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x438050, roughness: 0.96, side: THREE.DoubleSide }));
+  // Park Areas (soft toy-like meadow hue per city)
+  const parkMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: new THREE.Color(pal.parkColor), roughness: 0.95, side: THREE.DoubleSide })
+  );
   for (const pk of track.parks) {
     if (pk.polygon.length < 3) continue;
     const shape = new THREE.Shape();
@@ -1927,34 +2035,34 @@ export function buildTrackWorldMesh(
     }
   }
 
-  // Extruded Buildings — clean semi-flat modern shading (low metalness, high matte roughness!)
+  // Extruded Buildings — cozy toy-like semi-flat palette with city-specific roofs & walls
   const facadeCache = new Map<string, THREE.MeshStandardMaterial>();
   const roofMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: timeOfDay === 'night' ? 0x334155 : 0x9aa6b5,
+      color: new THREE.Color(timeOfDay === 'night' ? pal.roofNightColor : pal.roofColor),
       roughness: 0.94,
     })
   );
   const heliMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.7 }));
   const beaconMat = trackMat(new THREE.MeshBasicMaterial({ color: 0xff3b30 }));
-  const neonMat = trackMat(new THREE.MeshBasicMaterial({ color: new THREE.Color(city.accentColor) }));
+  const neonMat = trackMat(new THREE.MeshBasicMaterial({ color: new THREE.Color(pal.accentColor) }));
 
   const getFacadeMat = (kind: 'skyscraper' | 'commercial' | 'residential', tint: number) => {
     const key = `${kind}_${tint % 4}`;
     const hit = facadeCache.get(key);
     if (hit) return hit;
-    const tex = createFacadeTexture(city.archStyle, kind, timeOfDay, tint, city.accentColor);
+    const tex = createFacadeTexture(city.archStyle, kind, timeOfDay, tint, pal.accentColor, pal);
     textures.push(tex);
     const matParams: THREE.MeshStandardMaterialParameters = {
-      color: 0xffffff,
+      color: timeOfDay === 'night' ? 0xffffff : 0xdce2e8,
       map: tex,
-      metalness: 0.05,
-      roughness: 0.9,
+      metalness: 0.04,
+      roughness: 0.92,
     };
     if (timeOfDay === 'night') {
       matParams.emissiveMap = tex;
       matParams.emissive = new THREE.Color(0xffffff);
-      matParams.emissiveIntensity = 0.42;
+      matParams.emissiveIntensity = 0.46;
     }
     const m = trackMat(new THREE.MeshStandardMaterial(matParams));
     facadeCache.set(key, m);
@@ -2000,24 +2108,18 @@ export function buildTrackWorldMesh(
     }
   }
 
-  // Clean stylized trees along shoulders — strictly cleared against ENTIRE track spline!
+  // Cozy rounded stylized trees with dual-tone palette — strictly cleared against ENTIRE track spline!
   const treeCount = Math.floor(n / 6) * 2;
-  const trunkGeo = trackGeo(new THREE.CylinderGeometry(0.28, 0.44, 3.6, 7));
-  const trunkMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x5c4033, roughness: 0.94 }));
+  const trunkGeo = trackGeo(new THREE.CylinderGeometry(0.28, 0.46, 3.6, 8));
+  const trunkMat = trackMat(new THREE.MeshStandardMaterial({ color: new THREE.Color(pal.treeTrunkColor), roughness: 0.94 }));
   const canopyGeo = trackGeo(
     city.treeStyle === 'conifer'
-      ? new THREE.ConeGeometry(2.1, 5.8, 7)
-      : new THREE.IcosahedronGeometry(1.9, 1)
+      ? new THREE.ConeGeometry(2.15, 5.8, 8)
+      : new THREE.SphereGeometry(1.85, 10, 8)
   );
-  const canopyColor =
-    city.treeStyle === 'sakura'
-      ? 0xf472b6
-      : city.treeStyle === 'desert'
-        ? 0x84a954
-        : city.treeStyle === 'palm'
-          ? 0x16a34a
-          : 0x2f855a;
-  const canopyMat = trackMat(new THREE.MeshStandardMaterial({ color: canopyColor, roughness: 0.92 }));
+  const canopyMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92 }));
+  const canopyColA = new THREE.Color(pal.treeCanopyColors[0]);
+  const canopyColB = new THREE.Color(pal.treeCanopyColors[1]);
 
   const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCount);
   const canopies = new THREE.InstancedMesh(canopyGeo, canopyMat, treeCount * 3);
@@ -2030,7 +2132,7 @@ export function buildTrackWorldMesh(
     const norm = track.normals[i];
     for (const side of [-1, 1]) {
       if (tCursor >= treeCount) break;
-      const dist = hw + 7.6 + (i % 3) * 1.4;
+      const dist = hw + 7.8 + (i % 3) * 1.4;
       const tx = p.x + norm.x * side * dist;
       const tz = p.z + norm.z * side * dist;
       // Strict check against EVERY track segment before placing tree
@@ -2044,15 +2146,18 @@ export function buildTrackWorldMesh(
       dummy.updateMatrix();
       trunks.setMatrixAt(tCursor, dummy.matrix);
 
+      const useAlt = (tCursor + i) % 3 === 0;
       const baseH = baseGroundY + (city.treeStyle === 'conifer' ? 4.3 : 3.9) * scale;
       const offsets = city.treeStyle === 'conifer'
         ? [[0, 0, 0, 1.05], [0, 1.7, 0, 0.76], [0, 3.0, 0, 0.52]]
-        : [[0, 0.25, 0, 1.05], [1.1, -0.25, 0.5, 0.74], [-1.0, -0.15, -0.6, 0.78]];
+        : [[0, 0.25, 0, 1.06], [1.1, -0.25, 0.5, 0.76], [-1.0, -0.15, -0.6, 0.8]];
       for (const [ox, oy, oz, sc] of offsets) {
         dummy.position.set(tx + ox * scale, baseH + oy * scale, tz + oz * scale);
         dummy.scale.set(scale * sc, scale * sc, scale * sc);
         dummy.updateMatrix();
-        canopies.setMatrixAt(cCursor++, dummy.matrix);
+        canopies.setMatrixAt(cCursor, dummy.matrix);
+        canopies.setColorAt(cCursor, useAlt ? canopyColA : canopyColB);
+        cCursor++;
       }
       tCursor++;
     }
@@ -2061,9 +2166,89 @@ export function buildTrackWorldMesh(
   canopies.count = cCursor;
   trunks.instanceMatrix.needsUpdate = true;
   canopies.instanceMatrix.needsUpdate = true;
+  if (canopies.instanceColor) canopies.instanceColor.needsUpdate = true;
   trunks.computeBoundingSphere();
   canopies.computeBoundingSphere();
   group.add(trunks, canopies);
+
+  // City-specific cozy streetlights along road shoulders (strictly cleared outside guardrails!)
+  const lampStride = 9;
+  const maxLamps = Math.ceil(n / lampStride) * 2;
+  const lampPoleGeo = trackGeo(new THREE.CylinderGeometry(0.14, 0.2, 5.8, 7));
+  const lampPoleMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: new THREE.Color(pal.streetlightColor), roughness: 0.65, metalness: 0.25 })
+  );
+  const lampArmGeo = trackGeo(
+    pal.streetlightStyle === 'sleek_arch'
+      ? new THREE.BoxGeometry(0.16, 0.16, 1.65)
+      : new THREE.BoxGeometry(0.18, 0.18, 1.15)
+  );
+  const lampHeadGeo = trackGeo(
+    pal.streetlightStyle === 'classic_globe'
+      ? new THREE.SphereGeometry(0.42, 10, 8)
+      : pal.streetlightStyle === 'lantern'
+        ? new THREE.CylinderGeometry(0.26, 0.34, 0.62, 6)
+        : new THREE.BoxGeometry(0.46, 0.2, 0.86)
+  );
+  const lampHeadMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: new THREE.Color(pal.lampGlowColor),
+      emissive: new THREE.Color(pal.lampGlowColor),
+      emissiveIntensity: timeOfDay === 'night' ? 1.5 : timeOfDay === 'sunset' ? 0.85 : 0.25,
+      roughness: 0.3,
+    })
+  );
+
+  const lampPoles = new THREE.InstancedMesh(lampPoleGeo, lampPoleMat, maxLamps);
+  const lampArms = new THREE.InstancedMesh(lampArmGeo, lampPoleMat, maxLamps);
+  const lampHeads = new THREE.InstancedMesh(lampHeadGeo, lampHeadMat, maxLamps);
+  let lCursor = 0;
+  const lampMinClearance = hw + 2.4;
+
+  for (let i = 5; i < n; i += lampStride) {
+    if (Math.min(i, n - i) < 8) continue;
+    const p = track.points[i];
+    const norm = track.normals[i];
+    for (const side of [-1, 1]) {
+      if (lCursor >= maxLamps) break;
+      const dist = hw + 2.9;
+      const lx = p.x + norm.x * side * dist;
+      const lz = p.z + norm.z * side * dist;
+      if (minDistToTrackCenterline(lx, lz, track.points) < lampMinClearance) continue;
+
+      const inwardYaw = Math.atan2(-norm.x * side, -norm.z * side);
+      dummy.position.set(lx, p.y + 2.9, lz);
+      dummy.rotation.set(0, inwardYaw, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      lampPoles.setMatrixAt(lCursor, dummy.matrix);
+
+      const armOff = pal.streetlightStyle === 'classic_globe' || pal.streetlightStyle === 'lantern' ? 0.0 : 0.55;
+      dummy.position.set(lx - norm.x * side * armOff, p.y + 5.7, lz - norm.z * side * armOff);
+      dummy.rotation.set(0, inwardYaw, 0);
+      dummy.updateMatrix();
+      lampArms.setMatrixAt(lCursor, dummy.matrix);
+
+      const headOff = pal.streetlightStyle === 'classic_globe' || pal.streetlightStyle === 'lantern' ? 0.0 : 0.95;
+      const headY = pal.streetlightStyle === 'classic_globe' || pal.streetlightStyle === 'lantern' ? p.y + 6.05 : p.y + 5.55;
+      dummy.position.set(lx - norm.x * side * headOff, headY, lz - norm.z * side * headOff);
+      dummy.rotation.set(0, inwardYaw, 0);
+      dummy.updateMatrix();
+      lampHeads.setMatrixAt(lCursor, dummy.matrix);
+
+      lCursor++;
+    }
+  }
+  lampPoles.count = lCursor;
+  lampArms.count = pal.streetlightStyle === 'classic_globe' || pal.streetlightStyle === 'lantern' ? 0 : lCursor;
+  lampHeads.count = lCursor;
+  lampPoles.instanceMatrix.needsUpdate = true;
+  lampArms.instanceMatrix.needsUpdate = true;
+  lampHeads.instanceMatrix.needsUpdate = true;
+  lampPoles.computeBoundingSphere();
+  lampArms.computeBoundingSphere();
+  lampHeads.computeBoundingSphere();
+  group.add(lampPoles, lampArms, lampHeads);
 
   // Place iconic precision landmarks using landmarkAnchors (Tokyo Station + Imperial Palace + Tokyo Tower, etc.)
   const anchors = track.landmarkAnchors ?? [];

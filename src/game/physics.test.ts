@@ -1,6 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildFallbackTrackSync, minPolygonDistToTrack } from './geoEngine';
+import {
+  buildFallbackTrackSync,
+  isTrackSelfSafe,
+  minDistToTrackCenterline,
+  minPolygonDistToTrack,
+  RAMP_LENGTH,
+} from './geoEngine';
+import { COURSES } from './worlds';
 import {
   computeCpuInput,
   createInitialKarts,
@@ -151,4 +158,83 @@ test('evaluateRocketStart distinguishes turbo start, false-start stall, and norm
   assert.equal(evaluateRocketStart(false, 0.1, true), 'none');
   assert.equal(evaluateRocketStart(false, 0.9, false), 'none');
   assert.equal(evaluateRocketStart(true, 1.2, false), 'none');
+});
+
+test('jump ramp climbs slope, launches normally without parachute, and triggers landing speed boost', () => {
+  const track = buildFallbackTrackSync('tokyo_avenue');
+  const karts = createInitialKarts(track, [makePlayer('p1')], 'p1');
+  const k = karts[0];
+  const ri = track.rampIndices[0];
+  const rp = track.points[ri];
+  const rt = track.tangents[ri];
+  k.waypointIdx = ri;
+  k.x = rp.x - rt.x * (RAMP_LENGTH * 0.45);
+  k.z = rp.z - rt.z * (RAMP_LENGTH * 0.45);
+  k.y = rp.y;
+  k.heading = Math.atan2(rt.x, rt.z);
+  k.speed = 32;
+  k.vx = rt.x * 32;
+  k.vz = rt.z * 32;
+
+  let launched = false;
+  let landedBoost = false;
+  let sawAirborne = false;
+  let maxY = rp.y;
+
+  for (let i = 0; i < 120; i++) {
+    stepKartPhysics(
+      k,
+      { forward: true, backward: false, left: false, right: false, drift: false, itemJustPressed: false },
+      track,
+      karts,
+      3,
+      i * 16.6,
+      1 / 60,
+      1.0,
+      {
+        onRampLaunch: () => { launched = true; },
+        onLandingBoost: () => { landedBoost = true; },
+      }
+    );
+    assert.equal(k.gliding, false, 'parachute/glider must never activate on jump ramps');
+    if (!k.grounded) sawAirborne = true;
+    if (k.y > maxY) maxY = k.y;
+    if (landedBoost) break;
+  }
+
+  assert.equal(launched, true, 'kart should launch off the ramp crest');
+  assert.equal(sawAirborne, true, 'kart should go airborne on jump ramp');
+  assert.ok(maxY > rp.y + 3.0, `kart should climb ramp and jump clearly above road (maxY=${maxY.toFixed(2)})`);
+  assert.equal(landedBoost, true, 'landing from ramp jump should trigger landing speed boost');
+  assert.ok(k.boostTimer > 0.5, 'landing boostTimer should be active after touchdown');
+});
+
+test('all 60 fallback courses pass strict anti-overlap check and keep landmarks clear of road', () => {
+  for (const c of COURSES) {
+    const t = buildFallbackTrackSync(c.id);
+    const check = isTrackSelfSafe(t.points, t.curvatures, t.roadHalfWidth);
+    assert.equal(
+      check.safe,
+      true,
+      `${c.id} failed safety check: crossings=${check.crossings}, minNonAdj=${check.minNonAdjDist.toFixed(1)}, minR=${check.minTurnRadius.toFixed(1)}`
+    );
+    for (const anc of t.landmarkAnchors ?? []) {
+      const d = minDistToTrackCenterline(anc.x, anc.z, t.points);
+      assert.ok(d >= t.roadHalfWidth + 24, `${c.id} landmark ${anc.kind} too close to road (${d.toFixed(1)}m)`);
+    }
+  }
+});
+
+test('isTrackSelfSafe rejects a self-crossing figure-8 route', () => {
+  const pts = [];
+  const curv = [];
+  const n = 120;
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2;
+    pts.push({ x: Math.sin(a) * 180, y: 0, z: Math.sin(2 * a) * 120 });
+    curv.push(0.01);
+  }
+  const check = isTrackSelfSafe(pts, curv, 10.5);
+  assert.equal(check.safe, false, 'figure-8 must fail safety check');
+  assert.ok(check.crossings > 0, 'figure-8 must report crossings');
 });
