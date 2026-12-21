@@ -866,11 +866,61 @@ const RESULTS_SONG: SongArrangement = {
   ],
 };
 
+export interface CourseBgmSignature {
+  courseId: string;
+  bpmDelta: number;
+  transposeSemis: number;
+  leadWave: OscillatorType;
+  counterWave: OscillatorType;
+  arpWave: OscillatorType;
+  flavorHint: 'asia' | 'europe' | 'americas' | 'oceania';
+}
+
+const LEAD_WAVES: OscillatorType[] = ['sawtooth', 'triangle', 'square'];
+const ARP_WAVES: OscillatorType[] = ['triangle', 'square', 'sine'];
+const FLAVOR_HINTS: Array<'asia' | 'europe' | 'americas' | 'oceania'> = [
+  'asia',
+  'europe',
+  'americas',
+  'oceania',
+];
+
+function hashString(input: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+/** Deterministic unique musical signature for every courseId (all 60 courses sound distinct!) */
+export function getCourseBgmSignature(courseId: string): CourseBgmSignature {
+  const h = hashString(courseId);
+  const variant = courseId.endsWith('_waterfront')
+    ? 1
+    : courseId.endsWith('_technical')
+      ? 2
+      : 0;
+  const bpmBase = variant === 2 ? 9 : variant === 1 ? -4 : 0;
+  const semiBase = variant === 2 ? 3 : variant === 1 ? -2 : 0;
+  return {
+    courseId,
+    bpmDelta: bpmBase + ((h % 11) - 5),
+    transposeSemis: semiBase + ((h >>> 4) % 5) - 2,
+    leadWave: LEAD_WAVES[(h + variant) % LEAD_WAVES.length],
+    counterWave: LEAD_WAVES[(h + variant + 1) % LEAD_WAVES.length],
+    arpWave: ARP_WAVES[((h >>> 8) + variant) % ARP_WAVES.length],
+    flavorHint: FLAVOR_HINTS[((h >>> 12) + variant) % FLAVOR_HINTS.length],
+  };
+}
+
 export class SoundEngine {
   private ctx: AudioContext | null = null;
   private preMasterGain: GainNode | null = null;
   private compressor: DynamicsCompressorNode | null = null;
   private masterGain: GainNode | null = null;
+  private recordDest: MediaStreamAudioDestinationNode | null = null;
   private reverbSend: GainNode | null = null;
   private delaySend: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
@@ -884,6 +934,7 @@ export class SoundEngine {
   private volume = 0.7;
   private bgmMode: BgmMode = 'none';
   private region: WorldRegion = 'asia_me';
+  private courseId: string | null = null;
   private bgmTimer: number | null = null;
   private bgmStep = 0; // 0..31 = 4-bar intro, 32..287 = 32-bar A->B->Chorus->Bridge (loops to 32!)
 
@@ -914,6 +965,12 @@ export class SoundEngine {
       this.preMasterGain.connect(this.compressor);
       this.compressor.connect(this.masterGain);
       this.masterGain.connect(ctx.destination);
+
+      // Tap master output cleanly for MediaRecorder audio+video capture
+      if (typeof ctx.createMediaStreamDestination === 'function') {
+        this.recordDest = ctx.createMediaStreamDestination();
+        this.masterGain.connect(this.recordDest);
+      }
 
       // Parallel subtle procedural stereo reverb (short lush hall impulse)
       this.reverbSend = ctx.createGain();
@@ -1001,6 +1058,24 @@ export class SoundEngine {
     this.region = region;
   }
 
+  setCourseId(courseId: string) {
+    this.courseId = courseId;
+    if (this.bgmMode === 'race' || this.bgmMode === 'race_final') {
+      this.bgmStep = 0;
+    }
+  }
+
+  /** Returns live mixed Web Audio stream (BGM + SFX + engine) for highlight video recording */
+  getAudioStream(): MediaStream | null {
+    const ctx = this.ensureContext();
+    if (!ctx) return null;
+    if (!this.recordDest && this.masterGain && typeof ctx.createMediaStreamDestination === 'function') {
+      this.recordDest = ctx.createMediaStreamDestination();
+      this.masterGain.connect(this.recordDest);
+    }
+    return this.recordDest ? this.recordDest.stream : null;
+  }
+
   setMuted(muted: boolean) {
     this.muted = muted;
     if (this.masterGain && this.ctx) {
@@ -1024,10 +1099,27 @@ export class SoundEngine {
     if (mode === 'garage') return GARAGE_SONG;
     if (mode === 'star') return STAR_SONG;
     if (mode === 'results') return RESULTS_SONG;
-    if (this.region === 'europe') return RACE_EUROPE_SONG;
-    if (this.region === 'americas') return RACE_AMERICAS_SONG;
-    if (this.region === 'oceania_africa') return RACE_OCEANIA_SONG;
-    return RACE_ASIA_SONG;
+
+    const base =
+      this.region === 'europe'
+        ? RACE_EUROPE_SONG
+        : this.region === 'americas'
+          ? RACE_AMERICAS_SONG
+          : this.region === 'oceania_africa'
+            ? RACE_OCEANIA_SONG
+            : RACE_ASIA_SONG;
+
+    if (!this.courseId) return base;
+    const sig = getCourseBgmSignature(this.courseId);
+    return {
+      ...base,
+      bpm: Math.max(116, Math.min(162, base.bpm + sig.bpmDelta)),
+      baseKeyMidi: base.baseKeyMidi + sig.transposeSemis,
+      leadWave: sig.leadWave,
+      counterWave: sig.counterWave,
+      arpWave: sig.arpWave,
+      flavorMode: sig.flavorHint,
+    };
   }
 
   private playTone(
@@ -1236,7 +1328,11 @@ export class SoundEngine {
     if (!ctx || ctx.state !== 'running') return;
 
     const song = this.getSongForMode(mode);
-    const semi = mode === 'race_final' ? 1 : 0; // +1 semitone key-up on Final Lap!
+    const courseTranspose =
+      (mode === 'race' || mode === 'race_final') && this.courseId
+        ? getCourseBgmSignature(this.courseId).transposeSemis
+        : 0;
+    const semi = (mode === 'race_final' ? 1 : 0) + courseTranspose;
     const tempoMult = mode === 'race_final' ? 1.2 : 1.0;
     const stepDur = (60 / (song.bpm * tempoMult)) * 0.48;
 
@@ -1573,6 +1669,28 @@ export class SoundEngine {
 
   playShellLaunch() {
     this.playTone(540, 0.12, 'triangle', 0.09, 0, 180);
+  }
+
+  playBlueShellLaunch() {
+    // High-drama rising siren jet sweep for Blue Shell lock-on!
+    this.playTone(320, 0.34, 'sawtooth', 0.095, 0, 1480, 3200);
+    this.playTone(480, 0.34, 'triangle', 0.08, 0.06, 1760);
+    this.playNoiseDrum(0.28, 0.06, 'bandpass', 1800, 1.4, 0.02);
+  }
+
+  playSlipstream() {
+    // Airy aerodynamic drafting whoosh
+    this.playNoiseDrum(0.45, 0.075, 'bandpass', 950, 1.6, 0);
+    this.playTone(360, 0.28, 'sine', 0.06, 0, 880);
+  }
+
+  playLapAdvance(isFinal: boolean) {
+    if (isFinal) {
+      this.playFinalLapFanfare();
+      return;
+    }
+    const seq = [523, 659, 784, 1046];
+    seq.forEach((f, idx) => this.playTone(f, 0.16, 'triangle', 0.09, idx * 0.065, undefined, 3200));
   }
 
   playFinalLapFanfare() {

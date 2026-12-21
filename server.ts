@@ -5,7 +5,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { WebSocket, WebSocketServer } from 'ws';
-import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { GoogleGenAI } from '@google/genai';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -36,6 +36,8 @@ interface CpuTelemetry {
   behindRivalDist: number;
   aheadObstacles?: AheadObstacleTelemetry[];
   recommendedSafeLaneBias?: number;
+  autopilot?: boolean;
+  trailingRivalLateral?: number | null;
 }
 
 interface CpuStrategyRequestBody {
@@ -78,20 +80,20 @@ function clamp(v: number, min: number, max: number): number {
 function getDifficultyBounds(difficulty: CpuDifficulty) {
   if (difficulty === 'easy') {
     return {
-      thinkingLevel: ThinkingLevel.LOW,
+      thinkingLevel: 'low' as const,
       minSpeed: 1.0,
       maxSpeed: 1.0,
-      minAgg: 0.2,
-      maxAgg: 0.48,
-      minJump: 0.22,
-      maxJump: 0.58,
+      minAgg: 0.25,
+      maxAgg: 0.52,
+      minJump: 0.25,
+      maxJump: 0.62,
       profileDesc:
         'Same top speed & acceleration as player, but casual rookie technique: wide late cornering lines (lookAheadSteps 11-14), hesitant item timing, and often misses ramp jump-tricks.',
     };
   }
   if (difficulty === 'hard') {
     return {
-      thinkingLevel: ThinkingLevel.HIGH,
+      thinkingLevel: 'low' as const,
       minSpeed: 1.0,
       maxSpeed: 1.0,
       minAgg: 0.85,
@@ -99,19 +101,19 @@ function getDifficultyBounds(difficulty: CpuDifficulty) {
       minJump: 0.92,
       maxJump: 1.0,
       profileDesc:
-        'Same top speed & acceleration as player, but elite Shibaura Kashiwa ace technique: tight apexes (lookAheadSteps 6-8), smart overtaking lines, accurate item sniping, and consistently nails ramp jump-tricks & gap jumps.',
+        'Same top speed & acceleration as player, but elite ace technique: tight apexes (lookAheadSteps 6-8), smart overtaking & slipstream lines, blue_shell targeting 1st, rapid golden_mushroom taps on straights, and clean hazard dodging.',
     };
   }
   return {
-    thinkingLevel: ThinkingLevel.MEDIUM,
+    thinkingLevel: 'low' as const,
     minSpeed: 1.0,
     maxSpeed: 1.0,
-    minAgg: 0.55,
-    maxAgg: 0.82,
+    minAgg: 0.58,
+    maxAgg: 0.85,
     minJump: 0.68,
-    maxJump: 0.88,
+    maxJump: 0.9,
     profileDesc:
-      'Same top speed & acceleration as player, with balanced intermediate technique: clean racing lines (lookAheadSteps 8-10), fair duels, and solid ramp jump timing.',
+      'Same top speed & acceleration as player, with balanced intermediate technique: clean racing lines (lookAheadSteps 8-10), fair duels, slipstreaming when safe, and solid hazard avoidance.',
   };
 }
 
@@ -134,135 +136,165 @@ async function startServer() {
       return;
     }
 
+    const bounds = getDifficultyBounds(difficulty);
+    const buildFallback = (): CpuStrategyDirective[] =>
+      cpus.map((cpu, idx) => {
+        if (cpu.autopilot) {
+          const yieldSide =
+            cpu.trailingRivalLateral !== null && cpu.trailingRivalLateral !== undefined
+              ? cpu.trailingRivalLateral >= 0
+                ? -6.5
+                : 6.5
+              : 6.0;
+          return {
+            id: cpu.id,
+            speedScale: 1.0,
+            lookAheadSteps: 10,
+            laneBias: clamp(cpu.recommendedSafeLaneBias ?? yieldSide, -7.0, 7.0),
+            itemAggression: 0,
+            gapJumpConfidence: 0.75,
+            tacticLabel: (cpu.aheadObstacles?.length ?? 0) > 0 ? '安全回避' : '譲り巡航',
+          };
+        }
+        return {
+          id: cpu.id,
+          speedScale: 1.0,
+          lookAheadSteps: difficulty === 'hard' ? 7 : difficulty === 'easy' ? 13 : 9,
+          laneBias: clamp(cpu.recommendedSafeLaneBias ?? ((idx % 3) - 1) * 2.2, -6.5, 6.5),
+          itemAggression: (bounds.minAgg + bounds.maxAgg) * 0.5,
+          gapJumpConfidence: (bounds.minJump + bounds.maxJump) * 0.5,
+          tacticLabel: (cpu.aheadObstacles?.length ?? 0) > 0 ? '障害物回避' : '標準走行',
+        };
+      });
+
     const ai = getGeminiClient();
     if (!ai) {
-      res.status(503).json({
-        error: 'GEMINI_API_KEY が設定されていないため、Gemini CPU戦略を取得できませんでした。Settings > Secrets を確認してください。',
+      res.json({
+        model: 'deterministic-fallback',
+        geminiConfigured: false,
+        difficulty,
+        strategies: buildFallback(),
       });
       return;
     }
 
-    const bounds = getDifficultyBounds(difficulty);
     const promptPayload = {
-      courseId: body.courseId ?? 'outer',
-      courseName: body.courseName ?? '芝柏キャンパス',
+      courseId: body.courseId ?? 'tokyo_avenue',
+      courseName: body.courseName ?? 'GEO KART WORLD',
       difficulty,
       totalLaps: body.totalLaps ?? 3,
       cpus,
     };
 
-    try {
-      const requestConfig = {
-        systemInstruction:
-          `You are the real-time race strategist for 3D kart racing CPU drivers on campus circuits. ` +
-          `All racers share identical speed and acceleration rules (always output speedScale = 1.0). ` +
-          `Difficulty="${difficulty}" ONLY changes driving technique: ${bounds.profileDesc} ` +
-          `Each CPU telemetry includes "aheadObstacles" (forward static obstacles/hazards with distAhead in meters and lateralOffset from centerline) and "recommendedSafeLaneBias". ` +
-          `When "aheadObstacles" is non-empty, ALWAYS steer "laneBias" onto the clear safe side away from obstacles/hazards (near recommendedSafeLaneBias, avoiding obstacles' lateralOffset) and use a tag like "障害物回避" or "危険回避". ` +
-          `Output one directive per input CPU matching its exact "id". ` +
-          `Set speedScale to 1.0, lookAheadSteps integer in [6, 14], ` +
-          `laneBias in [-5.5, 5.5] (meters left/right of centerline to avoid aheadObstacles, clip apexes, or slipstream), ` +
-          `itemAggression in [${bounds.minAgg}, ${bounds.maxAgg}], gapJumpConfidence in [${bounds.minJump}, ${bounds.maxJump}] (controls ramp jump-trick & pit jump timing), ` +
-          `and tacticLabel as a concise Japanese tactical tag (4-10 chars, e.g. 障害物回避, イン攻め, ジャンプ加速狙い, アイテム狙撃).`,
-        thinkingConfig: { thinkingLevel: bounds.thinkingLevel },
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            strategies: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  id: { type: Type.STRING },
-                  speedScale: { type: Type.NUMBER },
-                  lookAheadSteps: { type: Type.INTEGER },
-                  laneBias: { type: Type.NUMBER },
-                  itemAggression: { type: Type.NUMBER },
-                  gapJumpConfidence: { type: Type.NUMBER },
-                  tacticLabel: { type: Type.STRING },
-                },
-                required: [
-                  'id',
-                  'speedScale',
-                  'lookAheadSteps',
-                  'laneBias',
-                  'itemAggression',
-                  'gapJumpConfidence',
-                  'tacticLabel',
-                ],
-              },
+    const strategySchema = {
+      type: 'object',
+      properties: {
+        strategies: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string' },
+              speedScale: { type: 'number' },
+              lookAheadSteps: { type: 'integer' },
+              laneBias: { type: 'number' },
+              itemAggression: { type: 'number' },
+              gapJumpConfidence: { type: 'number' },
+              tacticLabel: { type: 'string' },
             },
+            required: [
+              'id',
+              'speedScale',
+              'lookAheadSteps',
+              'laneBias',
+              'itemAggression',
+              'gapJumpConfidence',
+              'tacticLabel',
+            ],
           },
-          required: ['strategies'],
         },
-      };
+      },
+      required: ['strategies'],
+    };
 
-      const contents = `Generate racing AI tactical directives for each CPU kart based on live telemetry:\n${JSON.stringify(promptPayload)}`;
-      let activeModel = 'gemini-4-hydrogen';
-      let response;
-      try {
-        response = await ai.models.generateContent({
-          model: activeModel,
-          contents,
-          config: requestConfig,
-        });
-      } catch (primaryErr) {
-        const errText = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
-        if (/503|429|UNAVAILABLE|RESOURCE_EXHAUSTED|high demand/i.test(errText)) {
-          activeModel = 'gemini-3.1-flash-lite';
-          response = await ai.models.generateContent({
-            model: activeModel,
-            contents,
-            config: requestConfig,
-          });
-        } else {
-          throw primaryErr;
-        }
-      }
+    const systemInstruction =
+      `You are the real-time race strategist for 3D kart racing drivers in GEO KART WORLD. ` +
+      `All racers share identical base physics (always output speedScale = 1.0). ` +
+      `Difficulty="${difficulty}" ONLY changes driving technique: ${bounds.profileDesc} ` +
+      `For any entry with "autopilot": true (a player who has already finished and is waiting for others), ` +
+      `choose a smooth, safe outer-lane laneBias (±5.0 to ±7.0) AWAY from "trailingRivalLateral" so trailing racers are never blocked, set itemAggression = 0, and use Japanese tacticLabel like "譲り巡航" or "安全回避". ` +
+      `When "aheadObstacles" is non-empty, steer "laneBias" onto the clear safe side near "recommendedSafeLaneBias" and tag "障害物回避". ` +
+      `For racing CPUs with "heldItem" = "blue_shell", save high aggression when behind 1st; for "golden_mushroom", push straight-line burst aggression. ` +
+      `Output one directive per input matching exact "id": lookAheadSteps integer [6,14], laneBias [-7.0,7.0], itemAggression [0,1], gapJumpConfidence [0,1], tacticLabel concise Japanese (4-10 chars).`;
 
-      const rawText = (response.text ?? '').trim();
+    try {
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        store: false,
+        system_instruction: systemInstruction,
+        input: `Generate racing & autopilot tactical directives from live telemetry:\n${JSON.stringify(promptPayload)}`,
+        generation_config: {
+          thinking_level: bounds.thinkingLevel,
+        },
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: strategySchema,
+        },
+      });
+
+      const rawText = (interaction.output_text ?? '').trim();
       const parsed = JSON.parse(rawText) as { strategies?: CpuStrategyDirective[] };
       const list = Array.isArray(parsed.strategies) ? parsed.strategies : [];
 
       const strategies: CpuStrategyDirective[] = cpus.map((cpu) => {
         const match = list.find((s) => s.id === cpu.id);
+        if (cpu.autopilot) {
+          return {
+            id: cpu.id,
+            speedScale: 1.0,
+            lookAheadSteps: Math.round(clamp(match?.lookAheadSteps ?? 10, 8, 13)),
+            laneBias: clamp(match?.laneBias ?? cpu.recommendedSafeLaneBias ?? 6.0, -7.0, 7.0),
+            itemAggression: 0,
+            gapJumpConfidence: clamp(match?.gapJumpConfidence ?? 0.75, 0.4, 1.0),
+            tacticLabel: (match?.tacticLabel || '譲り巡航').slice(0, 14),
+          };
+        }
         return {
           id: cpu.id,
           speedScale: 1.0,
-          lookAheadSteps: Math.round(clamp(match?.lookAheadSteps ?? (difficulty === 'hard' ? 7 : difficulty === 'easy' ? 13 : 9), 6, 14)),
-          laneBias: clamp(match?.laneBias ?? (cpu.recommendedSafeLaneBias ?? 0), -5.5, 5.5),
-          itemAggression: clamp(match?.itemAggression ?? (bounds.minAgg + bounds.maxAgg) * 0.5, bounds.minAgg, bounds.maxAgg),
-          gapJumpConfidence: clamp(match?.gapJumpConfidence ?? (bounds.minJump + bounds.maxJump) * 0.5, bounds.minJump, bounds.maxJump),
+          lookAheadSteps: Math.round(
+            clamp(match?.lookAheadSteps ?? (difficulty === 'hard' ? 7 : difficulty === 'easy' ? 13 : 9), 6, 14)
+          ),
+          laneBias: clamp(match?.laneBias ?? cpu.recommendedSafeLaneBias ?? 0, -6.5, 6.5),
+          itemAggression: clamp(
+            match?.itemAggression ?? (bounds.minAgg + bounds.maxAgg) * 0.5,
+            bounds.minAgg,
+            bounds.maxAgg
+          ),
+          gapJumpConfidence: clamp(
+            match?.gapJumpConfidence ?? (bounds.minJump + bounds.maxJump) * 0.5,
+            bounds.minJump,
+            bounds.maxJump
+          ),
           tacticLabel: (match?.tacticLabel || '標準走行').slice(0, 14),
         };
       });
 
       res.json({
-        model: activeModel,
+        model: 'gemini-helium',
+        geminiConfigured: true,
         difficulty,
         strategies,
       });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Gemini CPU strategy request failed';
-      console.warn('[Gemini CPU Fallback]', msg);
-      const fallbackStrategies: CpuStrategyDirective[] = cpus.map((cpu, idx) => ({
-        id: cpu.id,
-        speedScale: 1.0,
-        lookAheadSteps: difficulty === 'hard' ? 7 : difficulty === 'easy' ? 13 : 9,
-        laneBias: clamp(
-          cpu.recommendedSafeLaneBias ?? ((idx % 3) - 1) * 1.9,
-          -5.5,
-          5.5
-        ),
-        itemAggression: (bounds.minAgg + bounds.maxAgg) * 0.5,
-        gapJumpConfidence: (bounds.minJump + bounds.maxJump) * 0.5,
-        tacticLabel: (cpu.aheadObstacles?.length ?? 0) > 0 ? '障害物回避' : '標準走行',
-      }));
+      const msg = err instanceof Error ? err.message : 'Gemini strategy request failed';
+      console.warn('[Gemini Strategy Fallback]', msg);
       res.json({
         model: 'deterministic-fallback',
+        geminiConfigured: true,
         difficulty,
-        strategies: fallbackStrategies,
+        strategies: buildFallback(),
       });
     }
   });

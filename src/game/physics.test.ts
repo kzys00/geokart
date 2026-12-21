@@ -8,11 +8,17 @@ import {
   RAMP_LENGTH,
 } from './geoEngine';
 import { COURSES } from './worlds';
+import { getCourseBgmSignature } from './audio';
 import {
+  activateHeldItem,
+  computeAutopilotInput,
   computeCpuInput,
   createInitialKarts,
   evaluateRocketStart,
+  GOLDEN_MUSHROOM_DURATION,
   resolveKartCollisions,
+  SLIPSTREAM_CHARGE_THRESHOLD,
+  stepHazardsAndProjectiles,
   stepKartPhysics,
   updateRaceRankings,
 } from './physics';
@@ -237,4 +243,144 @@ test('isTrackSelfSafe rejects a self-crossing figure-8 route', () => {
   const check = isTrackSelfSafe(pts, curv, 10.5);
   assert.equal(check.safe, false, 'figure-8 must fail safety check');
   assert.ok(check.crossings > 0, 'figure-8 must report crossings');
+});
+
+test('golden_mushroom grants repeated bursts while active and expires cleanly', () => {
+  const track = buildFallbackTrackSync('tokyo_avenue');
+  const karts = createInitialKarts(track, [makePlayer('p1')], 'p1');
+  const k = karts[0];
+  k.itemSlot1 = 'golden_mushroom';
+  k.itemCharges = 1;
+  k.rouletteTimer = 0;
+
+  activateHeldItem(k, karts);
+  assert.equal(k.itemSlot1, 'golden_mushroom', 'golden_mushroom should remain active during burst window');
+  assert.ok((k.goldenMushroomTimer ?? 0) >= GOLDEN_MUSHROOM_DURATION - 0.1);
+  assert.ok(k.boostTimer > 0.5);
+
+  // Let first boost expire, tap again while timer still active
+  k.boostTimer = 0;
+  activateHeldItem(k, karts);
+  assert.ok(k.boostTimer > 0.5, 'second tap should fire another boost burst');
+
+  // Step forward past timer expiration
+  for (let i = 0; i < 60; i++) {
+    stepKartPhysics(
+      k,
+      { forward: true, backward: false, left: false, right: false, drift: false, itemJustPressed: false },
+      track,
+      karts,
+      3,
+      i * 200,
+      0.2
+    );
+  }
+  assert.equal(k.itemSlot1, null, 'golden_mushroom should clear once timer expires');
+});
+
+test('blue_shell targets 1st place kart and causes heavy spin-out slowdown', () => {
+  const track = buildFallbackTrackSync('paris_avenue');
+  const karts = createInitialKarts(track, [makePlayer('p1'), makePlayer('p2'), makePlayer('p3')], 'p1');
+  const [shooter, mid, leader] = karts;
+  const p0 = track.points[10];
+  const pMid = track.points[14];
+  const pLead = track.points[22];
+  shooter.x = p0.x; shooter.z = p0.z; shooter.y = p0.y; shooter.waypointIdx = 10; shooter.rank = 3; shooter.trackProgress = 0.05;
+  mid.x = pMid.x; mid.z = pMid.z; mid.y = pMid.y; mid.waypointIdx = 14; mid.rank = 2; mid.trackProgress = 0.12;
+  leader.x = pLead.x; leader.z = pLead.z; leader.y = pLead.y; leader.waypointIdx = 22; leader.rank = 1; leader.trackProgress = 0.25;
+  leader.speed = 36;
+
+  shooter.itemSlot1 = 'blue_shell';
+  shooter.rouletteTimer = 0;
+  const projectiles: Parameters<typeof stepHazardsAndProjectiles>[2] = [];
+  let launched = false;
+  activateHeldItem(shooter, karts, {
+    onBlueShellLaunch: () => { launched = true; },
+    onSpawnProjectile: (p) => { projectiles.push(p); },
+  });
+
+  assert.equal(launched, true);
+  assert.equal(projectiles.length, 1);
+  assert.equal(projectiles[0].type, 'blue_shell');
+  assert.equal(projectiles[0].targetId, leader.id);
+
+  let hitLeader = false;
+  for (let i = 0; i < 180; i++) {
+    stepHazardsAndProjectiles(karts, [], projectiles, track, 1 / 60, {
+      onSpinHit: (k) => { if (k.id === leader.id) hitLeader = true; },
+    });
+    if (hitLeader) break;
+  }
+  assert.equal(hitLeader, true, 'blue shell should reach and spin out 1st place leader');
+  assert.ok(leader.spinTimer > 1.0, 'blue shell spin-out should be strong');
+  assert.ok(leader.speed < 20, 'blue shell hit should sharply reduce leader speed');
+});
+
+test('slipstream builds charge behind a rival and activates speed boost', () => {
+  const track = buildFallbackTrackSync('newyork_avenue');
+  const karts = createInitialKarts(track, [makePlayer('p1'), makePlayer('p2')], 'p1');
+  const [chaser, ahead] = karts;
+  const p0 = track.points[20];
+  const t0 = track.tangents[20];
+  const h = Math.atan2(t0.x, t0.z);
+
+  chaser.x = p0.x; chaser.z = p0.z; chaser.y = p0.y; chaser.heading = h; chaser.speed = 28; chaser.waypointIdx = 20;
+  ahead.x = p0.x + t0.x * 12; ahead.z = p0.z + t0.z * 12; ahead.y = p0.y; ahead.heading = h; ahead.speed = 28; ahead.waypointIdx = 21;
+
+  let triggered = false;
+  const steps = Math.ceil((SLIPSTREAM_CHARGE_THRESHOLD + 0.3) * 60);
+  for (let i = 0; i < steps; i++) {
+    // Keep ahead kart ~12m in front while simulating drafting
+    ahead.x = chaser.x + Math.sin(chaser.heading) * 12;
+    ahead.z = chaser.z + Math.cos(chaser.heading) * 12;
+    ahead.heading = chaser.heading;
+    ahead.speed = 28;
+    stepKartPhysics(
+      chaser,
+      { forward: true, backward: false, left: false, right: false, drift: false, itemJustPressed: false },
+      track,
+      karts,
+      3,
+      i * 16.6,
+      1 / 60,
+      1.0,
+      { onSlipstreamStart: () => { triggered = true; } }
+    );
+  }
+  assert.equal(triggered, true, 'slipstream should trigger after drafting closely behind a rival');
+  assert.equal(chaser.slipstreamActive, true);
+});
+
+test('computeAutopilotInput drives safely forward and yields laterally to trailing racer', () => {
+  const track = buildFallbackTrackSync('london_avenue');
+  const karts = createInitialKarts(track, [makePlayer('done'), makePlayer('behind')], 'done');
+  const [done, behind] = karts;
+  const p = track.points[30];
+  const nrm = track.normals[30];
+  done.finished = true;
+  done.waypointIdx = 30;
+  done.x = p.x; done.z = p.z; done.y = p.y;
+  done.heading = Math.atan2(track.tangents[30].x, track.tangents[30].z);
+  done.trackProgress = 3.0;
+  behind.waypointIdx = 27;
+  behind.x = p.x - track.tangents[30].x * 16 + nrm.x * 2.5;
+  behind.z = p.z - track.tangents[30].z * 16 + nrm.z * 2.5;
+  behind.trackProgress = 2.85;
+
+  const input = computeAutopilotInput(done, track, karts, []);
+  assert.equal(input.forward, true, 'autopilot should keep cruising smoothly');
+  assert.equal(input.itemJustPressed, false, 'autopilot should not fire items');
+  assert.ok(done.cpuLaneBias < 0, 'autopilot should shift to opposite lane away from trailing racer');
+});
+
+test('every course variant within a city has a distinct dedicated BGM signature', () => {
+  const s1 = getCourseBgmSignature('tokyo_avenue');
+  const s2 = getCourseBgmSignature('tokyo_waterfront');
+  const s3 = getCourseBgmSignature('tokyo_technical');
+  const keys = new Set([
+    `${s1.bpmDelta}:${s1.transposeSemis}:${s1.leadWave}:${s1.arpWave}`,
+    `${s2.bpmDelta}:${s2.transposeSemis}:${s2.leadWave}:${s2.arpWave}`,
+    `${s3.bpmDelta}:${s3.transposeSemis}:${s3.leadWave}:${s3.arpWave}`,
+  ]);
+  assert.equal(keys.size, 3, 'all 3 Tokyo courses must have distinct BGM signatures');
 });

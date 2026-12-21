@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { GarageLobby } from './components/GarageLobby';
 import { RaceHud } from './components/RaceHud';
-import { RaceViewport } from './components/RaceViewport';
+import { RaceViewport, type RaceRecorderHandle } from './components/RaceViewport';
 import { PauseModal, ResultsModal } from './components/ResultsModal';
 import { SettingsModal } from './components/SettingsModal';
 import { TitleMenu } from './components/TitleMenu';
@@ -14,10 +14,16 @@ import {
 } from './game/catalog';
 import { buildFallbackTrackSync, loadCourseGeoData } from './game/geoEngine';
 import { applyRaceToGpStandings, getGpCourseSequence } from './game/gp';
+import {
+  downloadHighlightClip,
+  isRecordingSupported,
+  type RecordedHighlightClip,
+} from './game/recorder';
 import { getCity, getCourse } from './game/worlds';
 import { PeerRoomManager } from './net/peerManager';
 import type {
   BuiltTrackData,
+  CameraMode,
   ChassisId,
   GameScreen,
   GameSettings,
@@ -114,6 +120,14 @@ export default function App() {
   const [roomSettings, setRoomSettings] = useState<RoomSettings>(INITIAL_ROOM_SETTINGS);
   const [roomId, setRoomId] = useState('');
   const [localPlayerId, setLocalPlayerId] = useState('local_p1');
+  const [cameraMode, setCameraMode] = useState<CameraMode>('chase');
+  const [spectateTargetId, setSpectateTargetId] = useState('local_p1');
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordElapsedSec, setRecordElapsedSec] = useState(0);
+  const [recordError, setRecordError] = useState<string | null>(null);
+  const [recordedClip, setRecordedClip] = useState<RecordedHighlightClip | null>(null);
+  const recorderHandleRef = useRef<RaceRecorderHandle | null>(null);
+  const recordingSupported = isRecordingSupported();
   const [lobbyPlayers, setLobbyPlayers] = useState<PlayerLobbyInfo[]>([
     {
       id: 'local_p1',
@@ -127,6 +141,65 @@ export default function App() {
       isCpu: false,
     },
   ]);
+
+  useEffect(() => {
+    setSpectateTargetId(localPlayerId);
+  }, [localPlayerId]);
+
+  useEffect(() => {
+    soundEngine.setCourseId(roomSettings.courseId);
+  }, [roomSettings.courseId]);
+
+  useEffect(() => {
+    if (!isRecording) return;
+    const t = window.setInterval(() => {
+      const handle = recorderHandleRef.current;
+      if (handle?.isRecording()) {
+        setRecordElapsedSec(handle.getElapsedSec());
+      }
+    }, 250);
+    return () => window.clearInterval(t);
+  }, [isRecording]);
+
+  useEffect(() => {
+    return () => {
+      if (recordedClip?.url) URL.revokeObjectURL(recordedClip.url);
+    };
+  }, [recordedClip]);
+
+  const handleToggleRecord = useCallback(async () => {
+    const handle = recorderHandleRef.current;
+    if (!handle) {
+      setRecordError('録画エンジンが準備中です。少し待ってからお試しください。');
+      return;
+    }
+    setRecordError(null);
+    if (handle.isRecording()) {
+      try {
+        const clip = await handle.stop();
+        setIsRecording(false);
+        setRecordElapsedSec(0);
+        setRecordedClip((prev) => {
+          if (prev?.url) URL.revokeObjectURL(prev.url);
+          return clip;
+        });
+        downloadHighlightClip(clip, roomSettings.courseId);
+      } catch (err) {
+        setIsRecording(false);
+        setRecordElapsedSec(0);
+        setRecordError(err instanceof Error ? err.message : '録画の保存に失敗しました。');
+      }
+    } else {
+      try {
+        handle.start();
+        setIsRecording(true);
+        setRecordElapsedSec(0);
+      } catch (err) {
+        setIsRecording(false);
+        setRecordError(err instanceof Error ? err.message : '録画を開始できませんでした。');
+      }
+    }
+  }, [roomSettings.courseId]);
 
   const [gameSettings, setGameSettings] = useState<GameSettings>(() => loadSettings());
   const [showSettings, setShowSettings] = useState(false);
@@ -492,9 +565,25 @@ export default function App() {
             roomSettings={roomSettings}
             gameSettings={gameSettings}
             paused={screen === 'paused'}
+            cameraMode={cameraMode}
+            spectateTargetId={spectateTargetId}
+            recorderHandleRef={recorderHandleRef}
             touchStateRef={touchStateRef}
             onHudUpdate={setHud}
-            onRaceFinish={(res) => {
+            onRaceFinish={async (res) => {
+              if (recorderHandleRef.current?.isRecording()) {
+                try {
+                  const clip = await recorderHandleRef.current.stop();
+                  setIsRecording(false);
+                  setRecordElapsedSec(0);
+                  setRecordedClip((prev) => {
+                    if (prev?.url) URL.revokeObjectURL(prev.url);
+                    return clip;
+                  });
+                } catch {
+                  setIsRecording(false);
+                }
+              }
               setResults(res);
               if (roomSettings.raceMode === 'gp') {
                 setGpStandings((prev) => applyRaceToGpStandings(prev, res));
@@ -504,19 +593,32 @@ export default function App() {
             onSendNet={(msg) => peerManagerRef.current?.sendRaceMessage(msg)}
             registerNetHandler={registerNetHandler}
           />
-          <RaceHud
-            hud={hud}
-            track={activeTrack}
-            muted={gameSettings.muted}
-            onToggleMute={handleToggleMute}
-            onPause={() => setScreen('paused')}
-            onTouchInput={handleTouchInput}
-          />
+          {screen !== 'gameover' && (
+            <RaceHud
+              hud={hud}
+              track={activeTrack}
+              racers={raceRoster}
+              muted={gameSettings.muted}
+              cameraMode={cameraMode}
+              spectateTargetId={spectateTargetId}
+              recordingSupported={recordingSupported}
+              isRecording={isRecording}
+              recordElapsedSec={recordElapsedSec}
+              recordError={recordError}
+              onChangeCameraMode={setCameraMode}
+              onChangeSpectateTarget={setSpectateTargetId}
+              onToggleRecord={handleToggleRecord}
+              onToggleMute={handleToggleMute}
+              onPause={() => setScreen('paused')}
+              onTouchInput={handleTouchInput}
+            />
+          )}
         </>
       )}
 
       {screen === 'paused' && (
         <PauseModal
+          canRestart={playMode === 'solo'}
           onResume={() => setScreen('playing')}
           onRestart={() => launchRace(roomSettings, lobbyPlayers, true)}
           onReturnGarage={() => {
@@ -538,6 +640,11 @@ export default function App() {
           gpCourseIdx={gpCourseIdx}
           gpStandings={gpStandings}
           isHost={playMode === 'solo' || playMode === 'host'}
+          canRestart={playMode === 'solo'}
+          recordedClip={recordedClip}
+          onDownloadClip={() => {
+            if (recordedClip) downloadHighlightClip(recordedClip, roomSettings.courseId);
+          }}
           onNextGpCourse={handleNextGpCourse}
           onPlayAgain={() => {
             if (roomSettings.raceMode === 'gp') {

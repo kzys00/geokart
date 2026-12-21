@@ -210,6 +210,13 @@ export const ITEM_META: Record<
     descJa: '3回連続ターボ',
     charges: 3,
   },
+  golden_mushroom: {
+    nameJa: '金のキノコ',
+    color: '#f59e0b',
+    accent: '#fef08a',
+    descJa: '制限時間内に連打ダッシュ',
+    charges: 1,
+  },
   green_shell: {
     nameJa: 'ミドリこうら',
     color: '#22c55e',
@@ -222,6 +229,13 @@ export const ITEM_META: Record<
     color: '#f43f5e',
     accent: '#fecdd3',
     descJa: '前方を自動追尾',
+    charges: 1,
+  },
+  blue_shell: {
+    nameJa: '青甲羅',
+    color: '#2563eb',
+    accent: '#e0f2fe',
+    descJa: '1位を追尾して大回転',
     charges: 1,
   },
   banana: {
@@ -304,17 +318,21 @@ export function rollWeightedItem(rank: number, totalRacers: number): ItemType {
   }
   if (ratio <= 0.6) {
     // Mid pack
-    if (r < 0.26) return 'mushroom';
-    if (r < 0.46) return 'red_shell';
-    if (r < 0.68) return 'green_shell';
-    if (r < 0.86) return 'banana';
-    if (r < 0.96) return 'triple_mushroom';
+    if (r < 0.22) return 'mushroom';
+    if (r < 0.42) return 'red_shell';
+    if (r < 0.60) return 'green_shell';
+    if (r < 0.74) return 'banana';
+    if (r < 0.85) return 'triple_mushroom';
+    if (r < 0.92) return 'golden_mushroom';
+    if (r < 0.96) return 'blue_shell';
     return 'star';
   }
   // Trailing pack (comeback items!)
-  if (r < 0.24) return 'star';
-  if (r < 0.54) return 'triple_mushroom';
-  if (r < 0.78) return 'red_shell';
+  if (r < 0.20) return 'star';
+  if (r < 0.42) return 'golden_mushroom';
+  if (r < 0.58) return 'blue_shell';
+  if (r < 0.78) return 'triple_mushroom';
+  if (r < 0.92) return 'red_shell';
   return 'mushroom';
 }
 

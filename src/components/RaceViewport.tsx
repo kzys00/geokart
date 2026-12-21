@@ -2,6 +2,8 @@ import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { soundEngine } from '../game/audio';
+import { getCityPalette } from '../game/cityPalettes';
+import { sampleNearestTrackPoint } from '../game/geoEngine';
 import {
   buildKartMesh,
   buildTrackWorldMesh,
@@ -12,6 +14,7 @@ import {
   type KartMeshRig,
 } from '../game/models';
 import {
+  computeAutopilotInput,
   computeCpuInput,
   createInitialKarts,
   createTrackCoins,
@@ -23,10 +26,12 @@ import {
   stepKartPhysics,
   updateRaceRankings,
 } from '../game/physics';
-import { getCityPalette } from '../game/cityPalettes';
-import { getCity } from '../game/worlds';
+import { RaceVideoRecorder, type RecordedHighlightClip } from '../game/recorder';
+import { getCity, getCourse } from '../game/worlds';
 import type {
+  AiStrategyHint,
   BuiltTrackData,
+  CameraMode,
   GameSettings,
   HazardEntity,
   InputState,
@@ -40,6 +45,13 @@ import type {
   RoomSettings,
 } from '../game/types';
 
+export interface RaceRecorderHandle {
+  start: () => void;
+  stop: () => Promise<RecordedHighlightClip>;
+  isRecording: () => boolean;
+  getElapsedSec: () => number;
+}
+
 interface RaceViewportProps {
   track: BuiltTrackData;
   players: PlayerLobbyInfo[];
@@ -47,6 +59,9 @@ interface RaceViewportProps {
   roomSettings: RoomSettings;
   gameSettings: GameSettings;
   paused: boolean;
+  cameraMode: CameraMode;
+  spectateTargetId: string;
+  recorderHandleRef: React.MutableRefObject<RaceRecorderHandle | null>;
   touchStateRef: React.MutableRefObject<{
     left: boolean;
     right: boolean;
@@ -60,6 +75,7 @@ interface RaceViewportProps {
   registerNetHandler: (fn: (msg: NetMessage) => void) => void;
 }
 
+const POST_FINISH_WAIT_MAX_SEC = 25.0;
 const _camPos = new THREE.Vector3();
 const _camTarget = new THREE.Vector3();
 const _camFwd = new THREE.Vector3();
@@ -72,6 +88,9 @@ export function RaceViewport({
   roomSettings,
   gameSettings,
   paused,
+  cameraMode,
+  spectateTargetId,
+  recorderHandleRef,
   touchStateRef,
   onHudUpdate,
   onRaceFinish,
@@ -83,6 +102,10 @@ export function RaceViewport({
   pausedRef.current = paused;
   const settingsRef = useRef(gameSettings);
   settingsRef.current = gameSettings;
+  const cameraModeRef = useRef<CameraMode>(cameraMode);
+  cameraModeRef.current = cameraMode;
+  const spectateIdRef = useRef<string>(spectateTargetId);
+  spectateIdRef.current = spectateTargetId;
   const onHudRef = useRef(onHudUpdate);
   onHudRef.current = onHudUpdate;
   const onFinishRef = useRef(onRaceFinish);
@@ -95,7 +118,10 @@ export function RaceViewport({
     if (!container) return;
 
     const city = getCity(track.cityId);
+    const course = getCourse(track.courseId);
     soundEngine.setRegion(city.region);
+    soundEngine.setCourseId(track.courseId);
+
     const tod = roomSettings.timeOfDay;
     const isSoftwareGl = (() => {
       const gl = document.createElement('canvas').getContext('webgl2');
@@ -106,6 +132,12 @@ export function RaceViewport({
       gl.getExtension('WEBGL_lose_context')?.loseContext();
       return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
     })();
+
+    const getViewportSize = () => {
+      const w = Math.max(1, container.clientWidth || window.innerWidth);
+      const h = Math.max(1, container.clientHeight || window.innerHeight);
+      return { w, h, aspect: w / h, isPortrait: h > w };
+    };
 
     const cityPalette = getCityPalette(city.id);
     const scene = new THREE.Scene();
@@ -124,17 +156,14 @@ export function RaceViewport({
     scene.background = new THREE.Color(skyColor);
     scene.fog = new THREE.FogExp2(fogColor, tod === 'night' ? 0.0017 : 0.00082);
 
-    // Upgrade #3: Natural telephoto-style FOV (48° baseline, <= 52° max on boost!)
-    const camera = new THREE.PerspectiveCamera(
-      48,
-      Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight),
-      0.5,
-      1400
-    );
+    const initSize = getViewportSize();
+    const baseFov = initSize.isPortrait ? 60 : 48;
+    const camera = new THREE.PerspectiveCamera(baseFov, initSize.aspect, 0.5, 1400);
 
     const renderer = new THREE.WebGLRenderer({
       antialias: !isSoftwareGl,
       powerPreference: 'high-performance',
+      preserveDrawingBuffer: true, // ensures rock-solid captureStream frames for video export
     });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -142,17 +171,35 @@ export function RaceViewport({
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    renderer.setSize(container.clientWidth, container.clientHeight);
+    renderer.setSize(initSize.w, initSize.h);
     container.appendChild(renderer.domElement);
+
+    // Wire MediaRecorder handle tapping WebGL canvas + Web Audio mixed output!
+    const recorder = new RaceVideoRecorder();
+    recorderHandleRef.current = {
+      start: () => {
+        soundEngine.unlock();
+        recorder.start({
+          canvas: renderer.domElement,
+          audioStream: soundEngine.getAudioStream(),
+          fps: 30,
+          videoBitsPerSecond: 2_400_000,
+          audioBitsPerSecond: 128_000,
+        });
+      },
+      stop: () => recorder.stop(),
+      isRecording: () => recorder.isRecording,
+      getElapsedSec: () => recorder.elapsedSec,
+    };
 
     const pmrem = new THREE.PMREMGenerator(renderer);
     scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     if ('environmentIntensity' in scene) {
-      (scene as THREE.Scene & { environmentIntensity: number }).environmentIntensity = tod === 'night' ? 0.45 : 0.35;
+      (scene as THREE.Scene & { environmentIntensity: number }).environmentIntensity =
+        tod === 'night' ? 0.45 : 0.35;
     }
     pmrem.dispose();
 
-    // Balanced cozy miniature lighting rig (rich shadows, zero blown-out highlights)
     const hemi = new THREE.HemisphereLight(
       tod === 'night' ? '#7dd3fc' : tod === 'sunset' ? '#fde68a' : '#dbeafe',
       tod === 'night' ? '#1e293b' : '#4b5c66',
@@ -174,7 +221,6 @@ export function RaceViewport({
     }
     scene.add(hemi, key);
 
-    // Build Track 3D World
     const world = buildTrackWorldMesh(
       track,
       city,
@@ -200,7 +246,6 @@ export function RaceViewport({
       kartRigs.set(k.id, rig);
     }
 
-    // Item box 3D meshes
     const boxMeshes = new Map<string, THREE.Group>();
     for (const b of boxes) {
       const m = createItemBoxMesh();
@@ -209,7 +254,6 @@ export function RaceViewport({
       boxMeshes.set(b.id, m);
     }
 
-    // Coin 3D meshes
     const coinMeshes = new Map<string, THREE.Group>();
     for (const c of coins) {
       const m = createCoinMesh();
@@ -241,10 +285,19 @@ export function RaceViewport({
     const keys = new Set<string>();
     let itemEdge = false;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code === 'ArrowUp' || e.code === 'ArrowDown' || e.code === 'ArrowLeft' || e.code === 'ArrowRight' || e.code === 'Space') {
+      if (
+        e.code === 'ArrowUp' ||
+        e.code === 'ArrowDown' ||
+        e.code === 'ArrowLeft' ||
+        e.code === 'ArrowRight' ||
+        e.code === 'Space'
+      ) {
         e.preventDefault();
       }
-      if (!keys.has(e.code) && (e.code === settingsRef.current.bindings.item || e.code === 'Space' || e.code === 'KeyE')) {
+      if (
+        !keys.has(e.code) &&
+        (e.code === settingsRef.current.bindings.item || e.code === 'Space' || e.code === 'KeyE')
+      ) {
         itemEdge = true;
       }
       keys.add(e.code);
@@ -311,14 +364,124 @@ export function RaceViewport({
       }
     });
 
-    // Countdown & loop state
+    // Periodic non-blocking Gemini AI strategy polling (CPUs + post-finish Autopilot!)
+    let aiAbort: AbortController | null = null;
+    let lastAiPollMs = 0;
+    const pollGeminiStrategies = () => {
+      if (isSoftwareGl || disposed || pausedRef.current) return;
+      const targets = karts.filter((k) => k.isCpu || (k.isLocal && k.finished));
+      if (targets.length === 0) return;
+
+      const payload = {
+        courseId: track.courseId,
+        courseName: `${city.nameJa} ${course.nameJa}`,
+        difficulty: roomSettings.cpuDifficulty,
+        totalLaps: roomSettings.laps,
+        cpus: targets.slice(0, 7).map((k) => {
+          const selfN = sampleNearestTrackPoint(track, k.x, k.z, k.waypointIdx);
+          const aheadHaz = hazards
+            .filter((h) => {
+              const d = Math.hypot(h.x - k.x, h.z - k.z);
+              return d < 28;
+            })
+            .slice(0, 4)
+            .map((h) => {
+              const nh = sampleNearestTrackPoint(track, h.x, h.z, k.waypointIdx);
+              return {
+                kind: h.type,
+                distAhead: Math.round(Math.hypot(h.x - k.x, h.z - k.z)),
+                lateralOffset: Number(nh.signedOffset.toFixed(1)),
+                radius: 2.0,
+              };
+            });
+
+          let trailingLateral: number | null = null;
+          let minBehind = Infinity;
+          let minAhead = Infinity;
+          for (const o of karts) {
+            if (o.id === k.id || o.finished) continue;
+            const d = Math.hypot(o.x - k.x, o.z - k.z);
+            if (o.trackProgress > k.trackProgress && d < minAhead) minAhead = d;
+            if (o.trackProgress < k.trackProgress && d < minBehind) {
+              minBehind = d;
+              if (d < 42) {
+                trailingLateral = Number(
+                  sampleNearestTrackPoint(track, o.x, o.z, o.waypointIdx).signedOffset.toFixed(1)
+                );
+              }
+            }
+          }
+
+          const safeLane =
+            k.finished && trailingLateral !== null
+              ? trailingLateral >= 0
+                ? -6.5
+                : 6.5
+              : aheadHaz.length > 0
+                ? aheadHaz[0].lateralOffset >= 0
+                  ? -5.5
+                  : 5.5
+                : Number(selfN.signedOffset.toFixed(1));
+
+          return {
+            id: k.id,
+            name: k.name,
+            rank: k.rank,
+            lap: k.lap,
+            progressPct: Math.round((k.trackProgress / Math.max(1, roomSettings.laps)) * 100),
+            speed: Math.round(k.speed),
+            maxSpeed: 42,
+            heldItem: k.itemSlot1,
+            nearestGapDist: 999,
+            aheadRivalDist: Number.isFinite(minAhead) ? Math.round(minAhead) : 999,
+            behindRivalDist: Number.isFinite(minBehind) ? Math.round(minBehind) : 999,
+            aheadObstacles: aheadHaz,
+            recommendedSafeLaneBias: safeLane,
+            autopilot: k.finished,
+            trailingRivalLateral: trailingLateral,
+          };
+        }),
+      };
+
+      aiAbort?.abort();
+      aiAbort = new AbortController();
+      fetch('/api/cpu-strategy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: aiAbort.signal,
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data: { strategies?: Array<AiStrategyHint & { id: string }> } | null) => {
+          if (!data || !Array.isArray(data.strategies) || disposed) return;
+          for (const st of data.strategies) {
+            const k = karts.find((x) => x.id === st.id);
+            if (k) {
+              k.aiStrategy = {
+                lookAheadSteps: st.lookAheadSteps,
+                laneBias: st.laneBias,
+                itemAggression: st.itemAggression,
+                gapJumpConfidence: st.gapJumpConfidence,
+                tacticLabel: st.tacticLabel,
+              };
+            }
+          }
+        })
+        .catch(() => {
+          // Silent local fallback when offline or aborted
+        });
+    };
+
+    // Countdown & finish-wait state
     let countdownTimer = 3.0;
     let lastBeepSec = 4;
     let rocketEarlyHold = 0;
     let rocketWindowHold = 0;
     let elapsedMs = 0;
     let finalLapBannerTimer = 0;
-    let finishedSent = false;
+    let resultsTriggered = false;
+    let resultsScheduled = false;
+    let firstFinishElapsedSec: number | null = null;
     let lastHudPush = 0;
     let lastNetPush = 0;
     let disposed = false;
@@ -332,7 +495,6 @@ export function RaceViewport({
           ? '実在道路: OSRM'
           : 'GEOプロシージャル都市';
 
-    // Initialize camera higher & slightly further back behind local kart for crystal-clear view
     const localKart = karts.find((k) => k.isLocal) ?? karts[0];
     camera.position.set(
       localKart.x - Math.sin(localKart.heading) * 11.4,
@@ -344,6 +506,35 @@ export function RaceViewport({
       localKart.y + 1.2,
       localKart.z + Math.cos(localKart.heading) * 7.2
     );
+
+    const finalizeAndShowResults = () => {
+      if (resultsTriggered) return;
+      resultsTriggered = true;
+      // Assign fair estimated times for any unfinished racers if post-finish cap elapsed
+      for (const k of karts) {
+        if (!k.finished && k.finishTimeMs === null) {
+          const remainFrac = Math.max(0.02, roomSettings.laps - k.trackProgress);
+          k.finishTimeMs = elapsedMs + remainFrac * 24000;
+        }
+      }
+      updateRaceRankings(karts);
+      const results: RaceResultEntry[] = [...karts]
+        .sort((a, b) => a.rank - b.rank)
+        .map((r) => ({
+          id: r.id,
+          name: r.name,
+          color: r.color,
+          rank: r.rank,
+          finishTimeMs: r.finishTimeMs,
+          coins: r.coins,
+          isLocal: r.isLocal,
+          isCpu: r.isCpu,
+          chassisId: r.chassisId,
+          tireId: r.tireId,
+          gliderId: r.gliderId,
+        }));
+      onFinishRef.current(results);
+    };
 
     function afterDraw(cb: () => void) {
       const gl = renderer.getContext() as WebGL2RenderingContext;
@@ -368,15 +559,16 @@ export function RaceViewport({
       const tNow = clock.elapsedTime;
 
       if (!pausedRef.current) {
-        // Countdown phase
         const b = settingsRef.current.bindings;
         const touch = touchStateRef.current;
         const localInput: InputState = {
-          forward: keys.has(b.accelerate) || keys.has('ArrowUp') || keys.has('KeyW') || touch.forward,
+          forward:
+            keys.has(b.accelerate) || keys.has('ArrowUp') || keys.has('KeyW') || touch.forward,
           backward: keys.has(b.brake) || keys.has('ArrowDown') || keys.has('KeyS'),
           left: keys.has(b.left) || keys.has('ArrowLeft') || keys.has('KeyA') || touch.left,
           right: keys.has(b.right) || keys.has('ArrowRight') || keys.has('KeyD') || touch.right,
-          drift: keys.has(b.drift) || keys.has('ShiftLeft') || keys.has('ShiftRight') || touch.drift,
+          drift:
+            keys.has(b.drift) || keys.has('ShiftLeft') || keys.has('ShiftRight') || touch.drift,
           itemJustPressed: itemEdge || touch.itemJustPressed,
         };
         itemEdge = false;
@@ -387,7 +579,6 @@ export function RaceViewport({
         }
 
         if (countdownTimer > 0) {
-          // Active countdown 3 -> 2 -> 1 (cars held on grid, rocket start timing tracked)
           const secCeil = Math.ceil(countdownTimer);
           if (secCeil >= 1 && secCeil <= 3 && secCeil < lastBeepSec) {
             lastBeepSec = secCeil;
@@ -395,23 +586,18 @@ export function RaceViewport({
           }
           if (localInput.forward) {
             if (countdownTimer > 1.35) {
-              // Holding too early (from "3" onward) builds false-start risk
               rocketEarlyHold += dt;
             } else {
-              // Sweet-spot window: shortly before "1" up to "GO!"
               rocketWindowHold += dt;
               localKart.rocketCharge = Math.min(1, rocketWindowHold / 0.55);
             }
           } else {
-            // Releasing throttle resets early false-start mistake & decays window charge
             rocketEarlyHold = 0;
             rocketWindowHold = Math.max(0, rocketWindowHold - dt * 1.4);
             localKart.rocketCharge = Math.max(0, localKart.rocketCharge - dt * 1.2);
           }
-          // Subtle rev puff if holding throttle during countdown
           localKart.rocketState = rocketEarlyHold >= 0.9 ? 'stall' : 'none';
         } else {
-          // Instant start on the very frame GO! triggers (zero post-0 freeze!)
           if (lastBeepSec !== 0) {
             lastBeepSec = 0;
             soundEngine.playCountdownBeep(true);
@@ -444,6 +630,12 @@ export function RaceViewport({
           elapsedMs += dt * 1000;
           if (finalLapBannerTimer > 0) finalLapBannerTimer = Math.max(0, finalLapBannerTimer - dt);
 
+          // Poll Gemini strategies every 4.5s
+          if (performance.now() - lastAiPollMs > 4500) {
+            lastAiPollMs = performance.now();
+            pollGeminiStrategies();
+          }
+
           const simCallbacks = {
             onDriftBoost: (k: KartState, tier: 1 | 2 | 3) => {
               if (k.isLocal) soundEngine.playBoost(tier);
@@ -457,33 +649,27 @@ export function RaceViewport({
             onSpinHit: (k: KartState) => {
               if (k.isLocal) soundEngine.playHit();
             },
+            onSlipstreamStart: (k: KartState) => {
+              if (k.isLocal) soundEngine.playSlipstream();
+            },
+            onBlueShellLaunch: () => {
+              soundEngine.playBlueShellLaunch();
+            },
             onLapAdvance: (k: KartState, newLap: number) => {
-              if (k.isLocal && newLap === roomSettings.laps && roomSettings.laps > 1) {
-                finalLapBannerTimer = 2.6;
-                soundEngine.setBgmMode('race_final');
+              if (k.isLocal) {
+                const isFinal = newLap === roomSettings.laps && roomSettings.laps > 1;
+                soundEngine.playLapAdvance(isFinal);
+                if (isFinal) {
+                  finalLapBannerTimer = 2.6;
+                  soundEngine.setBgmMode('race_final');
+                }
               }
             },
-            onFinish: (k: KartState) => {
-              if (k.isLocal && !finishedSent) {
-                finishedSent = true;
-                updateRaceRankings(karts);
-                const results: RaceResultEntry[] = [...karts]
-                  .sort((a, b) => a.rank - b.rank)
-                  .map((r) => ({
-                    id: r.id,
-                    name: r.name,
-                    color: r.color,
-                    rank: r.rank,
-                    finishTimeMs: r.finishTimeMs,
-                    coins: r.coins,
-                    isLocal: r.isLocal,
-                    isCpu: r.isCpu,
-                    chassisId: r.chassisId,
-                    tireId: r.tireId,
-                    gliderId: r.gliderId,
-                  }));
-                window.setTimeout(() => onFinishRef.current(results), 900);
+            onFinish: () => {
+              if (firstFinishElapsedSec === null) {
+                firstFinishElapsedSec = elapsedMs / 1000;
               }
+              updateRaceRankings(karts);
             },
             onSpawnHazard: (h: HazardEntity) => {
               hazards.push(h);
@@ -493,16 +679,20 @@ export function RaceViewport({
             onSpawnProjectile: (p: ProjectileEntity) => {
               projectiles.push(p);
               spawnProjectileMesh(p);
-              soundEngine.playShellLaunch();
+              if (p.type !== 'blue_shell') soundEngine.playShellLaunch();
               onSendNetRef.current({ type: 'spawn_projectile', projectile: p });
             },
           };
 
           for (const k of karts) {
             if (k.isLocal) {
+              // Switch cleanly to Gemini-guided safe Autopilot once local player finishes!
+              const input = k.finished
+                ? computeAutopilotInput(k, track, karts, hazards)
+                : localInput;
               stepKartPhysics(
                 k,
-                localInput,
+                input,
                 track,
                 karts,
                 roomSettings.laps,
@@ -512,8 +702,25 @@ export function RaceViewport({
                 simCallbacks
               );
             } else if (k.isCpu) {
-              const cpuIn = computeCpuInput(k, track, roomSettings.cpuDifficulty, karts, dt);
-              stepKartPhysics(k, cpuIn, track, karts, roomSettings.laps, elapsedMs, dt, 1.0, simCallbacks);
+              const cpuIn = computeCpuInput(
+                k,
+                track,
+                roomSettings.cpuDifficulty,
+                karts,
+                dt,
+                hazards
+              );
+              stepKartPhysics(
+                k,
+                cpuIn,
+                track,
+                karts,
+                roomSettings.laps,
+                elapsedMs,
+                dt,
+                1.0,
+                simCallbacks
+              );
             }
           }
 
@@ -559,7 +766,18 @@ export function RaceViewport({
           );
           updateRaceRankings(karts);
 
-          // BGM star override
+          // Wait until ALL karts finish (or timeout expires after first finisher)
+          if (karts.some((k) => k.finished) && firstFinishElapsedSec === null) {
+            firstFinishElapsedSec = elapsedMs / 1000;
+          }
+          const allFinished = karts.every((k) => k.finished);
+          const waitElapsed =
+            firstFinishElapsedSec !== null ? elapsedMs / 1000 - firstFinishElapsedSec : 0;
+          if (!resultsScheduled && (allFinished || waitElapsed >= POST_FINISH_WAIT_MAX_SEC)) {
+            resultsScheduled = true;
+            window.setTimeout(finalizeAndShowResults, 700);
+          }
+
           if (localKart.starTimer > 0) {
             soundEngine.setBgmMode('star');
           } else {
@@ -568,7 +786,6 @@ export function RaceViewport({
           }
         }
 
-        // Engine audio
         soundEngine.updateEngine(
           Math.abs(localKart.speed) / 41,
           countdownTimer <= 0 && !pausedRef.current,
@@ -583,12 +800,11 @@ export function RaceViewport({
           rig.root.position.set(k.x, k.y, k.z);
           rig.root.rotation.y = k.heading + (k.spinTimer > 0 ? k.spinTimer * 18 : 0);
 
-          // Body roll & hop squash
           const rollTarget = k.steerAngle * Math.min(1, Math.abs(k.speed) / 22) * -0.18;
           rig.bodyGroup.rotation.z += (rollTarget - rig.bodyGroup.rotation.z) * Math.min(1, dt * 10);
-          rig.bodyGroup.position.y = k.hopTimer > 0 ? Math.sin((k.hopTimer / 0.16) * Math.PI) * 0.42 : 0;
+          rig.bodyGroup.position.y =
+            k.hopTimer > 0 ? Math.sin((k.hopTimer / 0.16) * Math.PI) * 0.42 : 0;
 
-          // Wheel spin & front steering
           rig.wheels.forEach((w) => {
             w.rotation.x += k.speed * dt * 2.2;
           });
@@ -596,37 +812,39 @@ export function RaceViewport({
             fp.rotation.y = k.steerAngle * 0.6;
           });
 
-          // Driver leans naturally into corners & raises arms happily on jump/boost!
           const leanTarget = -k.steerAngle * Math.min(1, Math.abs(k.speed) / 18) * 0.28;
           rig.driverBody.rotation.z += (leanTarget - rig.driverBody.rotation.z) * Math.min(1, dt * 9);
           rig.driverHead.rotation.y = k.steerAngle * 0.55;
 
-          const celebrating = !k.grounded || k.gliding || k.boostTimer > 0.2 || k.starTimer > 0;
+          const celebrating = !k.grounded || k.boostTimer > 0.2 || k.starTimer > 0;
           const armRaiseTarget = celebrating ? -1.15 : 0;
           rig.driverArmL.rotation.x += (armRaiseTarget - rig.driverArmL.rotation.x) * Math.min(1, dt * 10);
           rig.driverArmR.rotation.x += (armRaiseTarget - rig.driverArmR.rotation.x) * Math.min(1, dt * 10);
-          rig.driverArms.rotation.z = celebrating ? Math.sin(tNow * 14) * 0.08 : -k.steerAngle * 0.3;
+          rig.driverArms.rotation.z = celebrating
+            ? Math.sin(tNow * 14) * 0.08
+            : -k.steerAngle * 0.3;
 
-          // Flowing scarf waves with kart speed
           const waveSpeed = 8 + Math.min(26, Math.abs(k.speed) * 0.7);
-          rig.scarf.rotation.x = 0.22 + Math.sin(tNow * waveSpeed) * (0.08 + Math.min(0.18, Math.abs(k.speed) * 0.006));
+          rig.scarf.rotation.x =
+            0.22 + Math.sin(tNow * waveSpeed) * (0.08 + Math.min(0.18, Math.abs(k.speed) * 0.006));
           rig.scarf.rotation.y = -k.steerAngle * 0.45 + Math.cos(tNow * waveSpeed * 0.7) * 0.08;
 
-          // Braking taillights flare bright red!
-          const braking = k.isLocal && (keys.has(b.brake) || keys.has('ArrowDown') || keys.has('KeyS'));
+          const braking =
+            k.isLocal &&
+            !k.finished &&
+            (keys.has(b.brake) || keys.has('ArrowDown') || keys.has('KeyS'));
           rig.taillightMats.forEach((m) => {
             m.emissiveIntensity = braking ? 2.6 : 0.35;
           });
 
-          // Dual exhaust flames
-          const boostOn = k.boostTimer > 0 || k.starTimer > 0;
+          const boostOn = k.boostTimer > 0 || k.starTimer > 0 || Boolean(k.slipstreamActive);
           rig.exhaustFlames.forEach((f) => {
             f.visible = boostOn;
             if (boostOn) f.scale.setScalar(0.95 + Math.sin(tNow * 32) * 0.25);
           });
 
-          // Blue-to-orange rocket start flame/speedline particle stream
-          const showRocketBoost = k.rocketState === 'boost' || k.boostTimer > 0.2;
+          const showRocketBoost =
+            k.rocketState === 'boost' || k.boostTimer > 0.2 || Boolean(k.slipstreamActive);
           rig.boostParticles.visible = showRocketBoost;
           if (showRocketBoost) {
             const pAttr = rig.boostParticles.geometry.getAttribute('position') as THREE.BufferAttribute;
@@ -643,7 +861,6 @@ export function RaceViewport({
             pAttr.needsUpdate = true;
           }
 
-          // Grey smoke puffs on false start / engine stall
           const showStallSmoke = k.rocketState === 'stall';
           rig.stallSmoke.visible = showStallSmoke;
           if (showStallSmoke) {
@@ -661,17 +878,14 @@ export function RaceViewport({
             sAttr.needsUpdate = true;
           }
 
-          // Drift sparks color: Blue -> Orange -> Purple!
           rig.driftSparks.visible = k.drifting && k.driftTier > 0;
           if (rig.driftSparks.visible) {
             const c = k.driftTier === 3 ? 0xc084fc : k.driftTier === 2 ? 0xfb923c : 0x38bdf8;
             rig.sparkMats.forEach((m) => m.color.setHex(c));
           }
 
-          // Parachute/glider removed
           rig.gliderGroup.visible = false;
 
-          // Star rainbow halo
           rig.starHalo.visible = k.starTimer > 0;
           if (k.starTimer > 0) {
             (rig.starHalo.material as THREE.MeshBasicMaterial).color.setHSL((tNow * 3) % 1, 1, 0.6);
@@ -679,7 +893,6 @@ export function RaceViewport({
           }
         }
 
-        // Animate crystal item boxes (counter-rotating inner 3D golden ? + twinkling sparkles!)
         for (const b of boxes) {
           const m = boxMeshes.get(b.id);
           if (!m) continue;
@@ -699,9 +912,7 @@ export function RaceViewport({
             } else {
               m.rotation.y = tNow * 1.8;
             }
-            if (ud.qMark) {
-              ud.qMark.rotation.y = -tNow * 2.8;
-            }
+            if (ud.qMark) ud.qMark.rotation.y = -tNow * 2.8;
             if (ud.particles) {
               ud.particles.rotation.y = tNow * 2.1;
               ud.particles.rotation.z = Math.sin(tNow * 1.7) * 0.25;
@@ -712,36 +923,67 @@ export function RaceViewport({
           const m = coinMeshes.get(c.id);
           if (!m) continue;
           m.visible = c.respawnTimer <= 0;
-          if (m.visible) {
-            m.rotation.y = tNow * 3.2;
-          }
+          if (m.visible) m.rotation.y = tNow * 3.2;
         }
         for (const p of projectiles) {
           const pm = projectileMeshes.get(p.id);
           if (pm) {
-            pm.position.set(p.x, p.y, p.z);
+            pm.position.set(p.x, p.y + (p.type === 'blue_shell' ? Math.sin(tNow * 12) * 0.2 : 0), p.z);
             pm.rotation.y = p.rotationY + tNow * 10;
           }
         }
 
-        // Natural Telephoto Chase Camera (FOV 46°–52° strictly!) + Elevated Stable Angle
-        const spdRatio = Math.min(1, Math.max(0, localKart.speed / 46));
-        const targetFov = 46 + spdRatio * 3.5 + (localKart.boostTimer > 0 || localKart.starTimer > 0 ? 2.5 : 0);
-        camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 5);
+        // Camera Director: Portrait-adaptive FOV + Chase / Overhead / Dynamic + Focus Racer!
+        const vp = getViewportSize();
+        const focusKart = karts.find((k) => k.id === spectateIdRef.current) ?? localKart;
+        const mode = cameraModeRef.current;
+        const spdRatio = Math.min(1, Math.max(0, focusKart.speed / 46));
+        const portraitFovBonus = vp.isPortrait ? 12 : 0;
+        const modeFov =
+          mode === 'overhead'
+            ? 50 + portraitFovBonus
+            : 46 + portraitFovBonus + spdRatio * 3.5 + (focusKart.boostTimer > 0 || focusKart.starTimer > 0 || focusKart.slipstreamActive ? 2.8 : 0);
+        camera.fov += (modeFov - camera.fov) * Math.min(1, dt * 5);
         camera.updateProjectionMatrix();
 
-        const camDist = 11.4;
-        const camH = 5.4;
-        _camPos.set(
-          localKart.x - Math.sin(localKart.heading) * camDist,
-          localKart.y + camH,
-          localKart.z - Math.cos(localKart.heading) * camDist
-        );
-        _camTarget.set(
-          localKart.x + Math.sin(localKart.heading) * 7.2,
-          localKart.y + 1.2,
-          localKart.z + Math.cos(localKart.heading) * 7.2
-        );
+        if (mode === 'overhead') {
+          _camPos.set(
+            focusKart.x - Math.sin(focusKart.heading) * (vp.isPortrait ? 16 : 12),
+            focusKart.y + (vp.isPortrait ? 38 : 30),
+            focusKart.z - Math.cos(focusKart.heading) * (vp.isPortrait ? 16 : 12)
+          );
+          _camTarget.set(
+            focusKart.x + Math.sin(focusKart.heading) * 6,
+            focusKart.y + 0.8,
+            focusKart.z + Math.cos(focusKart.heading) * 6
+          );
+        } else if (mode === 'dynamic') {
+          const sweepAngle = focusKart.heading + Math.sin(tNow * 0.55) * 0.95;
+          const dist = vp.isPortrait ? 16.5 : 13.8;
+          _camPos.set(
+            focusKart.x - Math.sin(sweepAngle) * dist,
+            focusKart.y + (vp.isPortrait ? 7.8 : 6.2) + Math.cos(tNow * 0.7) * 1.4,
+            focusKart.z - Math.cos(sweepAngle) * dist
+          );
+          _camTarget.set(
+            focusKart.x + Math.sin(focusKart.heading) * 4.5,
+            focusKart.y + 1.3,
+            focusKart.z + Math.cos(focusKart.heading) * 4.5
+          );
+        } else {
+          const camDist = vp.isPortrait ? 14.2 : 11.4;
+          const camH = vp.isPortrait ? 6.8 : 5.4;
+          _camPos.set(
+            focusKart.x - Math.sin(focusKart.heading) * camDist,
+            focusKart.y + camH,
+            focusKart.z - Math.cos(focusKart.heading) * camDist
+          );
+          _camTarget.set(
+            focusKart.x + Math.sin(focusKart.heading) * 7.2,
+            focusKart.y + 1.2,
+            focusKart.z + Math.cos(focusKart.heading) * 7.2
+          );
+        }
         camera.position.lerp(_camPos, 1 - Math.exp(-8.0 * dt));
         camera.lookAt(_camTarget);
         camera.updateMatrixWorld();
@@ -778,7 +1020,7 @@ export function RaceViewport({
           lastHudPush = performance.now();
           camera.getWorldDirection(_camFwd);
           const nameplates: NameplateProjection[] = karts
-            .filter((k) => !k.isLocal)
+            .filter((k) => k.id !== focusKart.id)
             .map((k) => {
               const dx = k.x - camera.position.x;
               const dy = k.y + 1.95 - camera.position.y;
@@ -790,13 +1032,18 @@ export function RaceViewport({
                 id: k.id,
                 name: k.name,
                 color: k.color,
-                screenX: ((_projVec.x + 1) * 0.5) * container.clientWidth,
-                screenY: ((-_projVec.y + 1) * 0.5) * container.clientHeight,
+                screenX: (_projVec.x + 1) * 0.5 * vp.w,
+                screenY: (-_projVec.y + 1) * 0.5 * vp.h,
                 visible,
-                distance: Math.hypot(k.x - localKart.x, k.z - localKart.z),
+                distance: Math.hypot(k.x - focusKart.x, k.z - focusKart.z),
                 rank: k.rank,
               };
             });
+
+          const waitRemaining =
+            firstFinishElapsedSec !== null
+              ? Math.max(0, POST_FINISH_WAIT_MAX_SEC - (elapsedMs / 1000 - firstFinishElapsedSec))
+              : undefined;
 
           onHudRef.current({
             countdown: countdownTimer > 0 ? Math.ceil(countdownTimer) : countdownTimer > -0.65 ? 0 : -1,
@@ -810,18 +1057,27 @@ export function RaceViewport({
             itemSlot1: localKart.itemSlot1,
             itemSlot2: localKart.itemSlot2,
             itemCharges: localKart.itemCharges,
+            goldenMushroomTimer: localKart.goldenMushroomTimer ?? 0,
             rouletteActive: localKart.rouletteTimer > 0,
             rouletteDisplay: localKart.rouletteDisplay,
             boostActive: localKart.boostTimer > 0,
             starActive: localKart.starTimer > 0,
             spinActive: localKart.spinTimer > 0,
+            slipstreamActive: Boolean(localKart.slipstreamActive),
             rocketState: localKart.rocketState,
+            rocketFxTimer: localKart.rocketFxTimer,
             gliding: localKart.gliding,
             driftTier: localKart.driftTier,
             wrongWay: localKart.wrongWay,
             elapsedMs,
             localFinished: localKart.finished,
             finishedCount: karts.filter((k) => k.finished).length,
+            waitingForFinishers: localKart.finished && karts.some((k) => !k.finished),
+            postFinishRemainingSec: waitRemaining,
+            autopilotActive: localKart.finished,
+            autopilotLabel: localKart.aiStrategy?.tacticLabel ?? '譲り巡航',
+            cameraMode: cameraModeRef.current,
+            spectateTargetId: spectateIdRef.current,
             localFinishTimeMs: localKart.finishTimeMs,
             dataSourceLabel,
             minimapKarts: karts.map((k) => ({
@@ -844,15 +1100,20 @@ export function RaceViewport({
     tick();
 
     const onResize = () => {
-      if (!container) return;
-      camera.aspect = Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight);
+      const vp = getViewportSize();
+      camera.aspect = vp.aspect;
       camera.updateProjectionMatrix();
-      renderer.setSize(container.clientWidth, container.clientHeight);
+      renderer.setSize(vp.w, vp.h);
     };
     window.addEventListener('resize', onResize);
+    window.addEventListener('orientationchange', onResize);
+    window.visualViewport?.addEventListener('resize', onResize);
 
     return () => {
       disposed = true;
+      aiAbort?.abort();
+      recorder.dispose();
+      recorderHandleRef.current = null;
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
       soundEngine.updateEngine(0, false, false, 0);
@@ -860,12 +1121,25 @@ export function RaceViewport({
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
       window.removeEventListener('resize', onResize);
+      window.removeEventListener('orientationchange', onResize);
+      window.visualViewport?.removeEventListener('resize', onResize);
       kartRigs.forEach((r) => r.dispose());
       world.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) container.removeChild(renderer.domElement);
     };
-  }, [track, roomSettings.laps, roomSettings.timeOfDay, roomSettings.cpuDifficulty, roomSettings.itemsEnabled, localPlayerId, players, registerNetHandler, touchStateRef]);
+  }, [
+    track,
+    roomSettings.laps,
+    roomSettings.timeOfDay,
+    roomSettings.cpuDifficulty,
+    roomSettings.itemsEnabled,
+    localPlayerId,
+    players,
+    registerNetHandler,
+    touchStateRef,
+    recorderHandleRef,
+  ]);
 
   return <div ref={mountRef} className="fixed inset-0 w-full h-full" data-testid="race-canvas" />;
 }

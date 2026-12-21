@@ -108,9 +108,13 @@ export function createInitialKarts(
       itemSlot1: null,
       itemSlot2: null,
       itemCharges: 0,
+      goldenMushroomTimer: 0,
       rouletteTimer: 0,
       rouletteDisplay: null,
       coins: 0,
+
+      slipstreamCharge: 0,
+      slipstreamActive: false,
 
       lap: 1,
       waypointIdx: splineIdx,
@@ -167,6 +171,10 @@ export function createTrackCoins(track: BuiltTrackData): CoinState[] {
   return coins;
 }
 
+export const GOLDEN_MUSHROOM_DURATION = 7.5;
+export const SLIPSTREAM_CHARGE_THRESHOLD = 1.05;
+export const SLIPSTREAM_SPEED_MULT = 1.18;
+
 export interface PhysicsCallbacks {
   onCoin?: (kart: KartState) => void;
   onItemPickup?: (kart: KartState, item: NonNullable<KartState['itemSlot1']>) => void;
@@ -174,10 +182,68 @@ export interface PhysicsCallbacks {
   onRampLaunch?: (kart: KartState) => void;
   onLandingBoost?: (kart: KartState) => void;
   onSpinHit?: (kart: KartState) => void;
+  onSlipstreamStart?: (kart: KartState) => void;
+  onBlueShellLaunch?: (kart: KartState) => void;
   onLapAdvance?: (kart: KartState, newLap: number) => void;
   onFinish?: (kart: KartState) => void;
   onSpawnHazard?: (hazard: HazardEntity) => void;
   onSpawnProjectile?: (projectile: ProjectileEntity) => void;
+}
+
+/** Smooth, safe post-finish Autopilot that keeps the outer line clear for trailing racers */
+export function computeAutopilotInput(
+  kart: KartState,
+  track: BuiltTrackData,
+  allKarts: KartState[],
+  hazards: HazardEntity[] = []
+): InputState {
+  const n = track.points.length;
+  const maxLane = Math.max(4.0, track.roadHalfWidth - 2.6);
+  const lookAhead = kart.aiStrategy?.lookAheadSteps ?? 10;
+  const targetIdx = (kart.waypointIdx + lookAhead) % n;
+  const pt = track.points[targetIdx];
+  const norm = track.normals[targetIdx];
+
+  // Check if any non-finished rival is close behind and move laterally out of their way
+  let safeLane = kart.aiStrategy?.laneBias ?? maxLane * 0.72;
+  const nearestSelf = sampleNearestTrackPoint(track, kart.x, kart.z, kart.waypointIdx);
+  for (const other of allKarts) {
+    if (other.id === kart.id || other.finished) continue;
+    const dist = Math.hypot(other.x - kart.x, other.z - kart.z);
+    if (dist < 42 && other.trackProgress < kart.trackProgress) {
+      const nearestOther = sampleNearestTrackPoint(track, other.x, other.z, other.waypointIdx);
+      safeLane = nearestOther.signedOffset >= 0 ? -maxLane * 0.78 : maxLane * 0.78;
+      break;
+    }
+  }
+
+  // Dodge nearby hazards smoothly
+  for (const h of hazards) {
+    const dist = Math.hypot(h.x - kart.x, h.z - kart.z);
+    if (dist < 22) {
+      const nh = sampleNearestTrackPoint(track, h.x, h.z, kart.waypointIdx);
+      if (Math.abs(nh.signedOffset - safeLane) < 4.5) {
+        safeLane = nh.signedOffset >= 0 ? -maxLane * 0.82 : maxLane * 0.82;
+      }
+    }
+  }
+
+  const clampedLane = Math.max(-maxLane, Math.min(maxLane, safeLane));
+  kart.cpuLaneBias += (clampedLane - kart.cpuLaneBias) * 0.08;
+
+  const tx = pt.x + norm.x * kart.cpuLaneBias;
+  const tz = pt.z + norm.z * kart.cpuLaneBias;
+  const desiredHeading = Math.atan2(tx - kart.x, tz - kart.z);
+  const diff = normalizeAngle(desiredHeading - kart.heading);
+
+  return {
+    forward: true,
+    backward: false,
+    left: diff > 0.07,
+    right: diff < -0.07,
+    drift: Math.abs(diff) > 0.5 && Math.abs(nearestSelf.signedOffset) < maxLane * 0.9 && kart.speed > 20,
+    itemJustPressed: false,
+  };
 }
 
 export function computeCpuInput(
@@ -185,23 +251,60 @@ export function computeCpuInput(
   track: BuiltTrackData,
   difficulty: CpuDifficulty,
   allKarts: KartState[],
-  dt: number
+  dt: number,
+  hazards: HazardEntity[] = []
 ): InputState {
+  if (kart.finished) {
+    return computeAutopilotInput(kart, track, allKarts, hazards);
+  }
+
   const n = track.points.length;
-  const lookAhead = difficulty === 'hard' ? 7 : difficulty === 'normal' ? 9 : 12;
+  const defaultLook = difficulty === 'hard' ? 7 : difficulty === 'normal' ? 9 : 12;
+  const lookAhead = Math.round(kart.aiStrategy?.lookAheadSteps ?? defaultLook);
   const targetIdx = (kart.waypointIdx + lookAhead) % n;
   const pt = track.points[targetIdx];
   const norm = track.normals[targetIdx];
+  const maxLane = Math.max(3.6, track.roadHalfWidth - 3.0);
 
   kart.cpuDecisionTimer -= dt;
   if (kart.cpuDecisionTimer <= 0) {
-    kart.cpuDecisionTimer = 1.4 + Math.random() * 1.4;
-    const maxLane = Math.max(3.6, track.roadHalfWidth - 3.3);
-    const baseLane =
-      difficulty === 'hard'
-        ? Math.sign(track.curvatures[targetIdx]) * Math.min(maxLane, 5.2)
-        : (Math.random() - 0.5) * maxLane * 1.8;
+    kart.cpuDecisionTimer = difficulty === 'hard' ? 0.65 + Math.random() * 0.55 : 1.15 + Math.random() * 1.1;
+    let baseLane =
+      kart.aiStrategy?.laneBias ??
+      (difficulty === 'hard'
+        ? Math.sign(track.curvatures[targetIdx]) * Math.min(maxLane, 5.6)
+        : (Math.random() - 0.5) * maxLane * 1.6);
+
+    // Opportunistic slipstream seek on straights for normal/hard CPUs
+    if (difficulty !== 'easy' && Math.abs(track.curvatures[targetIdx]) < 0.015) {
+      const aheadDraft = allKarts.find((other) => {
+        if (other.id === kart.id || other.finished) return false;
+        const d = Math.hypot(other.x - kart.x, other.z - kart.z);
+        return d >= 6 && d <= 24 && other.trackProgress > kart.trackProgress;
+      });
+      if (aheadDraft) {
+        const na = sampleNearestTrackPoint(track, aheadDraft.x, aheadDraft.z, aheadDraft.waypointIdx);
+        baseLane = na.signedOffset;
+      }
+    }
+
     kart.cpuLaneBias = Math.max(-maxLane, Math.min(maxLane, baseLane));
+  }
+
+  // Reactive banana / hazard dodge override
+  for (const h of hazards) {
+    const dx = h.x - kart.x;
+    const dz = h.z - kart.z;
+    const d = Math.hypot(dx, dz);
+    if (d < 20) {
+      const fwdDot = dx * Math.sin(kart.heading) + dz * Math.cos(kart.heading);
+      if (fwdDot > 1.5) {
+        const nh = sampleNearestTrackPoint(track, h.x, h.z, kart.waypointIdx);
+        const dodgeLane = nh.signedOffset >= 0 ? -maxLane * 0.72 : maxLane * 0.72;
+        kart.cpuLaneBias += (dodgeLane - kart.cpuLaneBias) * Math.min(1, dt * 8);
+        break;
+      }
+    }
   }
 
   const tx = pt.x + norm.x * kart.cpuLaneBias;
@@ -209,36 +312,53 @@ export function computeCpuInput(
   const desiredHeading = Math.atan2(tx - kart.x, tz - kart.z);
   const diff = normalizeAngle(desiredHeading - kart.heading);
 
-  const sharpTurn = Math.abs(diff) > 0.36;
+  const sharpTurn = Math.abs(diff) > 0.34;
   const shouldDrift = difficulty !== 'easy' && sharpTurn && kart.speed > 18 && kart.grounded;
 
-  // Decide item usage
+  // Smart item decision guided by Gemini itemAggression
+  const agg = kart.aiStrategy?.itemAggression ?? (difficulty === 'hard' ? 0.92 : difficulty === 'normal' ? 0.68 : 0.35);
   let itemJustPressed = false;
   if (kart.itemSlot1 && kart.rouletteTimer <= 0) {
-    const useProb = difficulty === 'hard' ? 0.045 : difficulty === 'normal' ? 0.024 : 0.014;
-    if (
+    if (kart.itemSlot1 === 'golden_mushroom') {
+      // Rapid-tap golden mushroom on straights!
+      const isStraight = Math.abs(diff) < 0.25;
+      if ((kart.goldenMushroomTimer ?? 0) <= 0 || (isStraight && kart.boostTimer < 0.38)) {
+        itemJustPressed = true;
+      }
+    } else if (kart.itemSlot1 === 'blue_shell') {
+      // Hold blue shell while in 1st place; fire strategically when trailing!
+      if (kart.rank > 1 && Math.random() < 0.045 * agg + 0.015) {
+        itemJustPressed = true;
+      }
+    } else if (
       kart.itemSlot1 === 'mushroom' ||
       kart.itemSlot1 === 'triple_mushroom' ||
-      kart.itemSlot1 === 'star' ||
-      Math.random() < useProb
+      kart.itemSlot1 === 'star'
     ) {
-      itemJustPressed = true;
+      if (Math.random() < 0.06 * agg + 0.012 || (kart.offTrack && kart.itemSlot1 !== 'star')) {
+        itemJustPressed = true;
+      }
     } else {
-      // Fire shell if someone is close ahead
       const hasAhead = allKarts.some(
-        (other) => other.id !== kart.id && other.trackProgress > kart.trackProgress && Math.hypot(other.x - kart.x, other.z - kart.z) < 34
+        (other) =>
+          other.id !== kart.id &&
+          !other.finished &&
+          other.trackProgress > kart.trackProgress &&
+          Math.hypot(other.x - kart.x, other.z - kart.z) < 38
       );
       if (hasAhead && (kart.itemSlot1 === 'red_shell' || kart.itemSlot1 === 'green_shell')) {
+        itemJustPressed = Math.random() < 0.28 * agg + 0.05;
+      } else if (kart.itemSlot1 === 'banana' && Math.random() < 0.025 * agg) {
         itemJustPressed = true;
       }
     }
   }
 
   return {
-    forward: !kart.finished,
+    forward: true,
     backward: false,
-    left: diff > 0.08,
-    right: diff < -0.08,
+    left: diff > 0.075,
+    right: diff < -0.075,
     drift: shouldDrift,
     itemJustPressed,
   };
@@ -263,6 +383,18 @@ export function activateHeldItem(
       kart.itemCharges -= 1;
       return;
     }
+  } else if (item === 'golden_mushroom') {
+    // First tap starts the timed burst window; subsequent taps fire repeated mini-turbos!
+    if ((kart.goldenMushroomTimer ?? 0) <= 0) {
+      kart.goldenMushroomTimer = GOLDEN_MUSHROOM_DURATION;
+    }
+    kart.boostTimer = Math.max(kart.boostTimer, 0.78);
+    kart.boostStrength = Math.max(kart.boostStrength, 1.38);
+    cb?.onDriftBoost?.(kart, 3);
+    // Keep slot active while timer remains!
+    if ((kart.goldenMushroomTimer ?? 0) > 0) {
+      return;
+    }
   } else if (item === 'star') {
     kart.starTimer = 6.5;
     kart.spinTimer = 0;
@@ -285,11 +417,10 @@ export function activateHeldItem(
       settled: true,
       ttl: 45,
     });
-  } else if (item === 'green_shell' || item === 'red_shell') {
-    const speed = 62.0;
+  } else if (item === 'green_shell' || item === 'red_shell' || item === 'blue_shell') {
+    const speed = item === 'blue_shell' ? 68.0 : 62.0;
     let targetId: string | null = null;
     if (item === 'red_shell') {
-      // Lock onto nearest rival ahead by progress
       let bestGap = Infinity;
       for (const other of allKarts) {
         if (other.id === kart.id || other.finished) continue;
@@ -299,6 +430,16 @@ export function activateHeldItem(
           targetId = other.id;
         }
       }
+    } else if (item === 'blue_shell') {
+      // Lock onto current 1st place active racer (or closest leader if user is 1st)
+      const leader =
+        [...allKarts]
+          .filter((k) => !k.finished && k.id !== kart.id)
+          .sort((a, b) => a.rank - b.rank)[0] ??
+        allKarts.find((k) => k.id === kart.id) ??
+        null;
+      targetId = leader ? leader.id : null;
+      cb?.onBlueShellLaunch?.(kart);
     }
     cb?.onSpawnProjectile?.({
       id: `shl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -306,13 +447,13 @@ export function activateHeldItem(
       ownerId: kart.id,
       targetId,
       x: kart.x + Math.sin(kart.heading) * 2.2,
-      y: kart.y + 0.2,
+      y: kart.y + (item === 'blue_shell' ? 1.05 : 0.2),
       z: kart.z + Math.cos(kart.heading) * 2.2,
       vx: Math.sin(kart.heading) * speed,
       vz: Math.cos(kart.heading) * speed,
       rotationY: kart.heading,
-      bouncesLeft: item === 'green_shell' ? 4 : 1,
-      ttl: 8.5,
+      bouncesLeft: item === 'green_shell' ? 4 : item === 'blue_shell' ? 99 : 1,
+      ttl: item === 'blue_shell' ? 18.0 : 8.5,
     });
   }
 
@@ -320,6 +461,7 @@ export function activateHeldItem(
   kart.itemSlot1 = kart.itemSlot2;
   kart.itemSlot2 = null;
   kart.itemCharges = kart.itemSlot1 ? ITEM_META[kart.itemSlot1].charges : 0;
+  kart.goldenMushroomTimer = 0;
 }
 
 /**
@@ -354,6 +496,16 @@ export function stepKartPhysics(
     if (kart.rocketFxTimer <= 0) kart.rocketState = 'none';
   }
 
+  // Golden mushroom timed expiry -> automatically promote slot 2
+  if (kart.itemSlot1 === 'golden_mushroom' && (kart.goldenMushroomTimer ?? 0) > 0) {
+    kart.goldenMushroomTimer = Math.max(0, (kart.goldenMushroomTimer ?? 0) - dt);
+    if ((kart.goldenMushroomTimer ?? 0) <= 0) {
+      kart.itemSlot1 = kart.itemSlot2;
+      kart.itemSlot2 = null;
+      kart.itemCharges = kart.itemSlot1 ? ITEM_META[kart.itemSlot1].charges : 0;
+    }
+  }
+
   if (kart.rouletteTimer > 0) {
     kart.rouletteTimer = Math.max(0, kart.rouletteTimer - dt);
     if (Math.random() < 0.32) {
@@ -370,6 +522,40 @@ export function stepKartPhysics(
     activateHeldItem(kart, allKarts, cb);
   }
 
+  // Slipstream drafting detection (rear cone behind any rival kart)
+  if (!kart.finished && kart.speed > 14 && kart.grounded) {
+    const fX = Math.sin(kart.heading);
+    const fZ = Math.cos(kart.heading);
+    let drafting = false;
+    for (const other of allKarts) {
+      if (other.id === kart.id || other.finished || other.speed < 12) continue;
+      const dx = other.x - kart.x;
+      const dz = other.z - kart.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist < 3.5 || dist > 25.0) continue;
+      const dirDot = (dx * fX + dz * fZ) / dist;
+      const alignHeading = Math.sin(other.heading) * fX + Math.cos(other.heading) * fZ;
+      if (dirDot > 0.92 && alignHeading > 0.85) {
+        drafting = true;
+        break;
+      }
+    }
+    const prevActive = Boolean(kart.slipstreamActive);
+    if (drafting) {
+      kart.slipstreamCharge = Math.min(2.4, (kart.slipstreamCharge ?? 0) + dt);
+      kart.slipstreamActive = kart.slipstreamCharge >= SLIPSTREAM_CHARGE_THRESHOLD;
+      if (!prevActive && kart.slipstreamActive) {
+        cb?.onSlipstreamStart?.(kart);
+      }
+    } else {
+      kart.slipstreamCharge = Math.max(0, (kart.slipstreamCharge ?? 0) - dt * 1.3);
+      kart.slipstreamActive = kart.slipstreamCharge >= SLIPSTREAM_CHARGE_THRESHOLD;
+    }
+  } else {
+    kart.slipstreamCharge = 0;
+    kart.slipstreamActive = false;
+  }
+
   // Steering input (snappy response & higher max lock for tight cornering!)
   const steerInput = (input.left ? 1 : 0) - (input.right ? 1 : 0);
   const smoothSteerTarget = steerInput * 0.68;
@@ -381,19 +567,28 @@ export function stepKartPhysics(
     kart.drifting = false;
     kart.driftCharge = 0;
     kart.driftTier = 0;
+    kart.slipstreamActive = false;
     return;
   }
 
-  // Compute max speed with coin bonus (+1% per coin, max +10%), boost & star
+  // Compute max speed with coin bonus (+1% per coin, max +10%), boost, star & slipstream
   const coinBonus = 1 + Math.min(10, kart.coins) * 0.01;
   const starMult = kart.starTimer > 0 ? 1.24 : 1.0;
   const boostMult = kart.boostTimer > 0 ? kart.boostStrength : 1.0;
+  const slipMult = kart.slipstreamActive ? SLIPSTREAM_SPEED_MULT : 1.0;
+  const finishCruiseCap = kart.finished ? 0.8 : 1.0;
   const offroadMult = kart.offTrack && kart.boostTimer <= 0 && kart.starTimer <= 0 ? stats.grip : 1.0;
   const slowMult = kart.slowTimer > 0 ? 0.65 : 1.0;
-  const maxSpd = stats.maxSpeed * coinBonus * Math.max(starMult, boostMult) * offroadMult * slowMult;
+  const maxSpd =
+    stats.maxSpeed *
+    finishCruiseCap *
+    coinBonus *
+    Math.max(starMult, boostMult, slipMult) *
+    offroadMult *
+    slowMult;
 
-  // Longitudinal acceleration (snappy low-to-mid surge for thrilling speed feel!)
-  if (input.forward && !kart.finished) {
+  // Longitudinal acceleration (snappy low-to-mid surge; also drives autopilot smoothly after finish!)
+  if (input.forward) {
     const lowMidBoost = kart.speed < maxSpd * 0.65 ? 1.28 : 1.04;
     const accelRate = kart.boostTimer > 0 ? stats.accel * 2.35 : stats.accel * lowMidBoost;
     kart.speed += accelRate * dt;
@@ -719,7 +914,7 @@ export function stepHazardsAndProjectiles(
     }
   }
 
-  // Green & Red Shells
+  // Green, Red & Blue Shells
   for (let i = projectiles.length - 1; i >= 0; i--) {
     const p = projectiles[i];
     p.ttl -= dt;
@@ -729,7 +924,23 @@ export function stepHazardsAndProjectiles(
       continue;
     }
 
-    if (p.type === 'red_shell' && p.targetId) {
+    if (p.type === 'blue_shell') {
+      // Continuously re-lock onto current 1st-place active racer so blue shell always finds the leader
+      const leader =
+        [...karts]
+          .filter((k) => !k.finished && k.id !== p.ownerId)
+          .sort((a, b) => a.rank - b.rank)[0] ??
+        karts.find((k) => k.id === p.targetId);
+      if (leader) {
+        p.targetId = leader.id;
+        const dx = leader.x - p.x;
+        const dz = leader.z - p.z;
+        const dist = Math.hypot(dx, dz) || 1;
+        const spd = 60.0;
+        p.vx += ((dx / dist) * spd - p.vx) * Math.min(1, dt * 8.5);
+        p.vz += ((dz / dist) * spd - p.vz) * Math.min(1, dt * 8.5);
+      }
+    } else if (p.type === 'red_shell' && p.targetId) {
       const target = karts.find((k) => k.id === p.targetId);
       if (target) {
         const dx = target.x - p.x;
@@ -743,13 +954,13 @@ export function stepHazardsAndProjectiles(
 
     p.x += p.vx * dt;
     p.z += p.vz * dt;
-    p.rotationY += dt * 14;
+    p.rotationY += dt * (p.type === 'blue_shell' ? 20 : 14);
 
     const nearest = sampleNearestTrackPoint(track, p.x, p.z);
-    p.y = nearest.point.y + 0.35;
+    p.y = nearest.point.y + (p.type === 'blue_shell' ? 1.15 : 0.35);
 
-    // Wall bounce
-    if (Math.abs(nearest.signedOffset) > track.roadHalfWidth) {
+    // Wall bounce (blue shell hovers cleanly across corners without shattering!)
+    if (p.type !== 'blue_shell' && Math.abs(nearest.signedOffset) > track.roadHalfWidth) {
       if (p.bouncesLeft <= 0) {
         projectiles.splice(i, 1);
         onProjectileRemoved?.(p.id);
@@ -765,18 +976,33 @@ export function stepHazardsAndProjectiles(
       }
     }
 
-    // Hit check
+    // Hit check (blue shell only explodes on its locked 1st-place target!)
     let hit = false;
     for (const k of karts) {
-      if (k.id === p.ownerId && p.ttl > 8.0) continue;
-      if (Math.hypot(k.x - p.x, k.z - p.z) < 2.0 && Math.abs(k.y - p.y) < 2.4) {
-        if (k.starTimer <= 0 && k.invulnTimer <= 0) {
-          k.spinTimer = 1.25;
-          k.invulnTimer = 2.2;
-          cb?.onSpinHit?.(k);
+      if (p.type === 'blue_shell') {
+        if (k.id !== p.targetId) continue;
+        if (k.id === p.ownerId && p.ttl > 17.2) continue;
+        if (Math.hypot(k.x - p.x, k.z - p.z) < 2.8) {
+          if (k.starTimer <= 0 && k.invulnTimer <= 0) {
+            k.spinTimer = 1.55;
+            k.speed *= 0.35;
+            k.invulnTimer = 2.6;
+            cb?.onSpinHit?.(k);
+          }
+          hit = true;
+          break;
         }
-        hit = true;
-        break;
+      } else {
+        if (k.id === p.ownerId && p.ttl > 8.0) continue;
+        if (Math.hypot(k.x - p.x, k.z - p.z) < 2.0 && Math.abs(k.y - p.y) < 2.4) {
+          if (k.starTimer <= 0 && k.invulnTimer <= 0) {
+            k.spinTimer = 1.25;
+            k.invulnTimer = 2.2;
+            cb?.onSpinHit?.(k);
+          }
+          hit = true;
+          break;
+        }
       }
     }
     if (hit) {

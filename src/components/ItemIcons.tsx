@@ -1,409 +1,357 @@
-import { useEffect, useRef } from 'react';
+import React, { useEffect, useRef } from 'react';
 import type { ItemType } from '../game/types';
 
-function drawMushroom(
+/**
+ * Clean flat filled icon-logo style item artwork (ZERO black outlines/strokes!).
+ * Drawn on crisp 2D HTML5 Canvas for sharp scaling at any DPI.
+ */
+
+function drawMushroomFlat(
   ctx: CanvasRenderingContext2D,
   cx: number,
   cy: number,
   scale: number,
-  hue: 'red' | 'bright' | 'deep' = 'red'
+  golden = false
 ) {
   ctx.save();
   ctx.translate(cx, cy);
   ctx.scale(scale, scale);
 
-  // Soft drop shadow
-  ctx.save();
-  ctx.fillStyle = 'rgba(0,0,0,0.28)';
+  // Soft stem
+  ctx.fillStyle = golden ? '#fef9c3' : '#fff7ed';
   ctx.beginPath();
-  ctx.ellipse(0, 26, 17, 5, 0, 0, Math.PI * 2);
+  ctx.roundRect(-22, 6, 44, 34, [8, 8, 16, 16]);
   ctx.fill();
-  ctx.restore();
 
-  // Stem (warm ivory gradient)
-  const stemGrad = ctx.createLinearGradient(-11, 2, 11, 24);
-  stemGrad.addColorStop(0, '#fff9db');
-  stemGrad.addColorStop(0.55, '#fef0c7');
-  stemGrad.addColorStop(1, '#e6c28b');
-  ctx.fillStyle = stemGrad;
-  ctx.strokeStyle = '#0f172a';
-  ctx.lineWidth = 3.2;
-  ctx.lineJoin = 'round';
+  // Stem eyes (clean minimal flat pills — no outline)
+  ctx.fillStyle = golden ? '#92400e' : '#334155';
   ctx.beginPath();
-  ctx.moveTo(-11, 4);
-  ctx.lineTo(11, 4);
-  ctx.quadraticCurveTo(13, 21, 7, 25);
-  ctx.lineTo(-7, 25);
-  ctx.quadraticCurveTo(-13, 21, -11, 4);
+  ctx.roundRect(-10, 16, 6, 14, 3);
+  ctx.roundRect(4, 16, 6, 14, 3);
+  ctx.fill();
+
+  // Rounded cap silhouette (borderless flat fill with soft two-tone shadow)
+  ctx.beginPath();
+  ctx.moveTo(-42, 10);
+  ctx.bezierCurveTo(-42, -34, 42, -34, 42, 10);
+  ctx.quadraticCurveTo(0, 20, -42, 10);
   ctx.closePath();
+  ctx.fillStyle = golden ? '#f59e0b' : '#ef4444';
   ctx.fill();
-  ctx.stroke();
 
-  // Eyes
-  ctx.fillStyle = '#0f172a';
-  for (const ex of [-4.2, 4.2]) {
-    ctx.beginPath();
-    ctx.roundRect(ex - 2, 10, 4, 9.5, 2);
-    ctx.fill();
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.arc(ex - 0.5, 12.2, 1.1, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#0f172a';
-  }
-
-  // Glossy Cap
-  const capGrad = ctx.createRadialGradient(-8, -14, 3, 0, -2, 30);
-  if (hue === 'bright') {
-    capGrad.addColorStop(0, '#ff8787');
-    capGrad.addColorStop(0.5, '#f03e3e');
-    capGrad.addColorStop(1, '#991b1b');
-  } else if (hue === 'deep') {
-    capGrad.addColorStop(0, '#ff6b6b');
-    capGrad.addColorStop(0.5, '#c92a2a');
-    capGrad.addColorStop(1, '#7f1d1d');
-  } else {
-    capGrad.addColorStop(0, '#ff7878');
-    capGrad.addColorStop(0.45, '#ef233c');
-    capGrad.addColorStop(1, '#9b1c1c');
-  }
-  ctx.fillStyle = capGrad;
-  ctx.beginPath();
-  ctx.moveTo(-25, 3);
-  ctx.bezierCurveTo(-26, -26, 26, -26, 25, 3);
-  ctx.bezierCurveTo(25, 10, -25, 10, -25, 3);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-
-  // White spots clipped to cap
+  // Lower right tonal shade (clip inside cap)
   ctx.save();
   ctx.clip();
-  ctx.fillStyle = '#ffffff';
-  ctx.strokeStyle = 'rgba(15,23,42,0.12)';
-  ctx.lineWidth = 1;
+  ctx.fillStyle = golden ? '#d97706' : '#dc2626';
   ctx.beginPath();
-  ctx.arc(0, -10, 9.2, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.beginPath();
-  ctx.ellipse(-18, 0, 7.2, 8.2, -0.22, 0, Math.PI * 2);
+  ctx.ellipse(22, 14, 38, 28, 0, 0, Math.PI * 2);
   ctx.fill();
 
+  // Crisp flat cap spots
+  ctx.fillStyle = golden ? '#fef08a' : '#ffffff';
   ctx.beginPath();
-  ctx.ellipse(18, 0, 7.2, 8.2, 0.22, 0, Math.PI * 2);
+  ctx.arc(0, -10, 13, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(-28, -2, 10, 13, 0.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(28, -2, 10, 13, -0.2, 0, Math.PI * 2);
   ctx.fill();
 
-  // Specular curved gloss highlight
-  const gloss = ctx.createLinearGradient(-16, -20, 4, -8);
-  gloss.addColorStop(0, 'rgba(255,255,255,0.68)');
-  gloss.addColorStop(1, 'rgba(255,255,255,0)');
-  ctx.fillStyle = gloss;
-  ctx.beginPath();
-  ctx.ellipse(-8, -14, 10, 4.5, -0.45, 0, Math.PI * 2);
-  ctx.fill();
+  // Golden crown band
+  if (golden) {
+    ctx.fillStyle = '#fef9c3';
+    ctx.beginPath();
+    ctx.moveTo(-14, -22);
+    ctx.lineTo(-10, -34);
+    ctx.lineTo(-2, -26);
+    ctx.lineTo(0, -37);
+    ctx.lineTo(2, -26);
+    ctx.lineTo(10, -34);
+    ctx.lineTo(14, -22);
+    ctx.closePath();
+    ctx.fill();
+  }
   ctx.restore();
+
+  // Crown sitting cleanly above cap for golden mushroom
+  if (golden) {
+    ctx.fillStyle = '#fde047';
+    ctx.beginPath();
+    ctx.moveTo(-16, -24);
+    ctx.lineTo(-14, -39);
+    ctx.lineTo(-5, -31);
+    ctx.lineTo(0, -44);
+    ctx.lineTo(5, -31);
+    ctx.lineTo(14, -39);
+    ctx.lineTo(16, -24);
+    ctx.closePath();
+    ctx.fill();
+  }
 
   ctx.restore();
 }
 
-function drawShell(ctx: CanvasRenderingContext2D, cx: number, cy: number, color: 'green' | 'red') {
+function drawShellFlat(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  scale: number,
+  kind: 'green_shell' | 'red_shell' | 'blue_shell'
+) {
   ctx.save();
   ctx.translate(cx, cy);
+  ctx.scale(scale, scale);
 
-  // Drop shadow
-  ctx.fillStyle = 'rgba(0,0,0,0.32)';
-  ctx.beginPath();
-  ctx.ellipse(0, 23, 22, 6, 0, 0, Math.PI * 2);
-  ctx.fill();
+  const mainCol =
+    kind === 'blue_shell' ? '#2563eb' : kind === 'red_shell' ? '#ef4444' : '#22c55e';
+  const darkCol =
+    kind === 'blue_shell' ? '#1d4ed8' : kind === 'red_shell' ? '#b91c1c' : '#15803d';
+  const lightCol =
+    kind === 'blue_shell' ? '#60a5fa' : kind === 'red_shell' ? '#fca5a5' : '#86efac';
 
-  // Cream underbelly
-  const bellyGrad = ctx.createLinearGradient(0, 4, 0, 22);
-  bellyGrad.addColorStop(0, '#fff9db');
-  bellyGrad.addColorStop(1, '#d9b98b');
-  ctx.fillStyle = bellyGrad;
-  ctx.strokeStyle = '#0f172a';
-  ctx.lineWidth = 3.2;
-  ctx.beginPath();
-  ctx.ellipse(0, 12, 23, 11, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-
-  // Glossy dome carapace
-  const domeGrad = ctx.createRadialGradient(-9, -10, 3, 0, 0, 26);
-  if (color === 'red') {
-    domeGrad.addColorStop(0, '#ffa8a8');
-    domeGrad.addColorStop(0.45, '#e03131');
-    domeGrad.addColorStop(1, '#7f1d1d');
-  } else {
-    domeGrad.addColorStop(0, '#a9f7bc');
-    domeGrad.addColorStop(0.45, '#16a34a');
-    domeGrad.addColorStop(1, '#14532d');
+  // Side wings for blue shell (clean flat geometric wings)
+  if (kind === 'blue_shell') {
+    ctx.fillStyle = '#e0f2fe';
+    for (const s of [-1, 1]) {
+      ctx.save();
+      ctx.scale(s, 1);
+      ctx.beginPath();
+      ctx.moveTo(32, -2);
+      ctx.quadraticCurveTo(56, -24, 52, 6);
+      ctx.quadraticCurveTo(42, 16, 32, 10);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+    // Clean white spikes
+    ctx.fillStyle = '#f8fafc';
+    const spikes = [
+      { x: 0, y: -42, rot: 0, w: 10, h: 18 },
+      { x: -25, y: -28, rot: -0.62, w: 8, h: 14 },
+      { x: 25, y: -28, rot: 0.62, w: 8, h: 14 },
+    ];
+    for (const sp of spikes) {
+      ctx.save();
+      ctx.translate(sp.x, sp.y);
+      ctx.rotate(sp.rot);
+      ctx.beginPath();
+      ctx.moveTo(-sp.w, sp.h * 0.5);
+      ctx.lineTo(0, -sp.h);
+      ctx.lineTo(sp.w, sp.h * 0.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
   }
-  ctx.fillStyle = domeGrad;
-  ctx.beginPath();
-  ctx.moveTo(-22, 9);
-  ctx.bezierCurveTo(-24, -22, 24, -22, 22, 9);
-  ctx.quadraticCurveTo(0, 14, -22, 9);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
 
-  // Hexagonal panel seams clipped to dome
+  // Belly base
+  ctx.fillStyle = '#fde68a';
+  ctx.beginPath();
+  ctx.ellipse(0, 22, 34, 15, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Main dome (flat borderless silhouette)
+  ctx.beginPath();
+  ctx.moveTo(-38, 16);
+  ctx.bezierCurveTo(-38, -32, 38, -32, 38, 16);
+  ctx.quadraticCurveTo(0, 24, -38, 16);
+  ctx.closePath();
+  ctx.fillStyle = mainCol;
+  ctx.fill();
+
   ctx.save();
   ctx.clip();
-  ctx.strokeStyle = color === 'red' ? '#fef08a' : '#f8fafc';
-  ctx.lineWidth = 2.6;
-  ctx.lineJoin = 'round';
+  // Soft two-tone side shading
+  ctx.fillStyle = darkCol;
   ctx.beginPath();
-  ctx.moveTo(0, -13);
-  ctx.lineTo(10, -7);
-  ctx.lineTo(8, 5);
-  ctx.lineTo(-8, 5);
-  ctx.lineTo(-10, -7);
+  ctx.ellipse(22, 14, 34, 28, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // Flat specular highlight arc
+  ctx.fillStyle = lightCol;
+  ctx.beginPath();
+  ctx.ellipse(-15, -10, 14, 8, -0.42, 0, Math.PI * 2);
+  ctx.fill();
+  // Hexagonal flat emblem center
+  ctx.fillStyle = 'rgba(255,255,255,0.28)';
+  ctx.beginPath();
+  for (let i = 0; i < 6; i++) {
+    const a = (i * Math.PI) / 3 - Math.PI / 6;
+    const px = Math.cos(a) * 14;
+    const py = -2 + Math.sin(a) * 14;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
   ctx.closePath();
-  ctx.stroke();
-
-  // Radial seams
-  ctx.beginPath();
-  ctx.moveTo(0, -13);
-  ctx.lineTo(0, -24);
-  ctx.moveTo(10, -7);
-  ctx.lineTo(22, -10);
-  ctx.moveTo(-10, -7);
-  ctx.lineTo(-22, -10);
-  ctx.moveTo(8, 5);
-  ctx.lineTo(18, 12);
-  ctx.moveTo(-8, 5);
-  ctx.lineTo(-18, 12);
-  ctx.stroke();
-
-  // Gloss shine
-  ctx.fillStyle = 'rgba(255,255,255,0.48)';
-  ctx.beginPath();
-  ctx.ellipse(-9, -9, 9, 4.5, -0.5, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 
-  // Sculpted white rim band
-  ctx.fillStyle = '#f8fafc';
-  ctx.strokeStyle = '#0f172a';
-  ctx.lineWidth = 2.6;
+  // Clean crisp white rim pill (no black outline!)
+  ctx.fillStyle = '#ffffff';
   ctx.beginPath();
-  ctx.roundRect(-24.5, 6, 49, 6.8, 3.4);
+  ctx.roundRect(-41, 12, 82, 11, 6);
   ctx.fill();
-  ctx.stroke();
 
   ctx.restore();
 }
 
-function drawBanana(ctx: CanvasRenderingContext2D, cx: number, cy: number) {
+function drawBananaFlat(ctx: CanvasRenderingContext2D, cx: number, cy: number, scale: number) {
   ctx.save();
-  ctx.translate(cx, cy + 2);
+  ctx.translate(cx, cy);
+  ctx.scale(scale, scale);
 
-  // Drop shadow
-  ctx.fillStyle = 'rgba(0,0,0,0.28)';
+  // Soft pale base ring
+  ctx.fillStyle = '#fef9c3';
   ctx.beginPath();
-  ctx.ellipse(0, 21, 20, 5.5, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, 30, 32, 10, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  const peelGrad = ctx.createLinearGradient(-22, -18, 22, 22);
-  peelGrad.addColorStop(0, '#fff3a0');
-  peelGrad.addColorStop(0.5, '#facc15');
-  peelGrad.addColorStop(1, '#ca8a04');
-
-  ctx.fillStyle = peelGrad;
-  ctx.strokeStyle = '#0f172a';
-  ctx.lineWidth = 3.1;
-  ctx.lineJoin = 'round';
-
-  // Flared back petal
+  // Outer left peel
+  ctx.fillStyle = '#eab308';
   ctx.beginPath();
   ctx.moveTo(0, -14);
-  ctx.quadraticCurveTo(22, -4, 24, 15);
-  ctx.quadraticCurveTo(10, 22, 2, 7);
-  ctx.quadraticCurveTo(-8, 22, -23, 15);
-  ctx.quadraticCurveTo(-20, -4, 0, -14);
+  ctx.quadraticCurveTo(-30, -4, -38, 28);
+  ctx.quadraticCurveTo(-18, 22, -6, 20);
   ctx.closePath();
   ctx.fill();
-  ctx.stroke();
 
-  // Center standing peel tongue
+  // Outer right peel
+  ctx.fillStyle = '#facc15';
   ctx.beginPath();
-  ctx.moveTo(-8, -14);
-  ctx.quadraticCurveTo(-12, 4, -7, 17);
-  ctx.quadraticCurveTo(0, 23, 7, 17);
-  ctx.quadraticCurveTo(12, 4, 8, -14);
+  ctx.moveTo(0, -14);
+  ctx.quadraticCurveTo(30, -4, 38, 28);
+  ctx.quadraticCurveTo(18, 22, 6, 20);
   ctx.closePath();
   ctx.fill();
-  ctx.stroke();
 
-  // Brown woody stem
-  ctx.fillStyle = '#78350f';
+  // Center core silhouette
+  ctx.fillStyle = '#fde047';
   ctx.beginPath();
-  ctx.roundRect(-4.5, -24, 9, 10, 2.5);
+  ctx.moveTo(-12, 24);
+  ctx.quadraticCurveTo(-14, -18, 0, -24);
+  ctx.quadraticCurveTo(14, -18, 12, 24);
+  ctx.quadraticCurveTo(0, 32, -12, 24);
+  ctx.closePath();
   ctx.fill();
-  ctx.stroke();
 
-  // Cute cheeky eyes
-  ctx.fillStyle = '#0f172a';
-  for (const ex of [-4.2, 4.2]) {
-    ctx.beginPath();
-    ctx.ellipse(ex, -1, 1.9, 4.2, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.arc(ex - 0.5, -2.5, 0.9, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#0f172a';
-  }
-
-  // Gloss highlight on right flare
-  ctx.strokeStyle = 'rgba(255,255,255,0.6)';
-  ctx.lineWidth = 2.4;
-  ctx.lineCap = 'round';
+  // Soft flat highlight
+  ctx.fillStyle = '#fef9c3';
   ctx.beginPath();
-  ctx.moveTo(10, -4);
-  ctx.quadraticCurveTo(17, 2, 18, 10);
-  ctx.stroke();
+  ctx.ellipse(-4, -2, 4, 13, 0.1, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Flat brown stem
+  ctx.fillStyle = '#92400e';
+  ctx.beginPath();
+  ctx.roundRect(-5, -36, 10, 14, 4);
+  ctx.fill();
 
   ctx.restore();
 }
 
-function drawStar(ctx: CanvasRenderingContext2D, cx: number, cy: number) {
+function drawStarFlat(ctx: CanvasRenderingContext2D, cx: number, cy: number, scale: number) {
   ctx.save();
   ctx.translate(cx, cy);
+  ctx.scale(scale, scale);
 
-  // Subtle rainbow glow halo
-  const halo = ctx.createRadialGradient(0, 0, 8, 0, 0, 30);
-  halo.addColorStop(0, 'rgba(254,240,138,0.85)');
-  halo.addColorStop(0.55, 'rgba(56,189,248,0.35)');
-  halo.addColorStop(1, 'rgba(255,255,255,0)');
-  ctx.fillStyle = halo;
-  ctx.beginPath();
-  ctx.arc(0, 0, 30, 0, Math.PI * 2);
-  ctx.fill();
-
-  // 5-point bevel star path
-  const starPath = () => {
+  const traceStar = (rOut: number, rIn: number) => {
     ctx.beginPath();
     for (let i = 0; i < 10; i++) {
-      const r = i % 2 === 0 ? 25.5 : 11.8;
+      const r = i % 2 === 0 ? rOut : rIn;
       const a = (i * Math.PI) / 5 - Math.PI / 2;
-      const x = Math.cos(a) * r;
-      const y = Math.sin(a) * r;
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
+      const px = Math.cos(a) * r;
+      const py = Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
     }
     ctx.closePath();
   };
 
-  const starGrad = ctx.createLinearGradient(-18, -22, 18, 24);
-  starGrad.addColorStop(0, '#fff7ad');
-  starGrad.addColorStop(0.45, '#fde047');
-  starGrad.addColorStop(0.85, '#f59e0b');
-  starGrad.addColorStop(1, '#d97706');
-
-  starPath();
-  ctx.fillStyle = starGrad;
+  // Warm flat rounded star
+  traceStar(44, 21);
+  ctx.fillStyle = '#facc15';
   ctx.fill();
-  ctx.strokeStyle = '#0f172a';
-  ctx.lineWidth = 3.2;
-  ctx.lineJoin = 'round';
-  ctx.stroke();
 
-  // Inner highlight bevel facet
-  ctx.save();
-  ctx.scale(0.68, 0.68);
-  starPath();
-  ctx.fillStyle = 'rgba(255,255,255,0.28)';
+  // Subtle inner bright star layer (zero stroke!)
+  traceStar(30, 14);
+  ctx.fillStyle = '#fef08a';
   ctx.fill();
-  ctx.restore();
 
-  // Expressive eyes
-  ctx.fillStyle = '#0f172a';
-  for (const ex of [-4.5, 4.5]) {
-    ctx.beginPath();
-    ctx.roundRect(ex - 2.1, -4, 4.2, 10.5, 2.1);
-    ctx.fill();
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.arc(ex - 0.5, -1.5, 1.2, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#0f172a';
-  }
-
-  // Sparkle glints
-  ctx.fillStyle = '#ffffff';
-  const drawSparkle = (sx: number, sy: number, r: number) => {
-    ctx.beginPath();
-    ctx.moveTo(sx, sy - r);
-    ctx.lineTo(sx + r * 0.28, sy - r * 0.28);
-    ctx.lineTo(sx + r, sy);
-    ctx.lineTo(sx + r * 0.28, sy + r * 0.28);
-    ctx.lineTo(sx, sy + r);
-    ctx.lineTo(sx - r * 0.28, sy + r * 0.28);
-    ctx.lineTo(sx - r, sy);
-    ctx.lineTo(sx - r * 0.28, sy - r * 0.28);
-    ctx.closePath();
-    ctx.fill();
-  };
-  drawSparkle(-18, -14, 5);
-  drawSparkle(20, -10, 4);
+  // Minimal flat eyes
+  ctx.fillStyle = '#92400e';
+  ctx.beginPath();
+  ctx.roundRect(-9, -6, 5.5, 13, 2.75);
+  ctx.roundRect(3.5, -6, 5.5, 13, 2.75);
+  ctx.fill();
 
   ctx.restore();
 }
 
-export function ItemIcon({ type, size = 56 }: { type: ItemType | null; size?: number }) {
+export function drawItemArtwork(
+  ctx: CanvasRenderingContext2D,
+  item: ItemType,
+  size: number
+) {
+  ctx.clearRect(0, 0, size, size);
+  const cx = size * 0.5;
+  const cy = size * 0.53;
+  const s = size / 116;
+
+  switch (item) {
+    case 'mushroom':
+      drawMushroomFlat(ctx, cx, cy, s * 1.04, false);
+      break;
+    case 'triple_mushroom':
+      drawMushroomFlat(ctx, cx - size * 0.2, cy + size * 0.08, s * 0.68, false);
+      drawMushroomFlat(ctx, cx + size * 0.2, cy + size * 0.08, s * 0.68, false);
+      drawMushroomFlat(ctx, cx, cy - size * 0.14, s * 0.72, false);
+      break;
+    case 'golden_mushroom':
+      drawMushroomFlat(ctx, cx, cy + size * 0.05, s * 0.98, true);
+      break;
+    case 'green_shell':
+      drawShellFlat(ctx, cx, cy + size * 0.02, s * 1.0, 'green_shell');
+      break;
+    case 'red_shell':
+      drawShellFlat(ctx, cx, cy + size * 0.02, s * 1.0, 'red_shell');
+      break;
+    case 'blue_shell':
+      drawShellFlat(ctx, cx, cy + size * 0.06, s * 0.94, 'blue_shell');
+      break;
+    case 'banana':
+      drawBananaFlat(ctx, cx, cy, s * 1.05);
+      break;
+    case 'star':
+      drawStarFlat(ctx, cx, cy - size * 0.02, s * 1.02);
+      break;
+  }
+}
+
+export const ItemIcon: React.FC<{ item: ItemType; size?: number; className?: string }> = ({
+  item,
+  size = 56,
+  className = '',
+}) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas || !type) return;
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const logical = 68;
-    canvas.width = logical * dpr;
-    canvas.height = logical * dpr;
+    if (!canvas) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = size * dpr;
+    canvas.height = size * dpr;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, logical, logical);
-
-    switch (type) {
-      case 'mushroom':
-        drawMushroom(ctx, 34, 34, 1.0, 'red');
-        break;
-      case 'triple_mushroom':
-        drawMushroom(ctx, 19, 25, 0.56, 'deep');
-        drawMushroom(ctx, 49, 25, 0.56, 'red');
-        drawMushroom(ctx, 34, 41, 0.68, 'bright');
-        break;
-      case 'green_shell':
-        drawShell(ctx, 34, 35, 'green');
-        break;
-      case 'red_shell':
-        drawShell(ctx, 34, 35, 'red');
-        break;
-      case 'banana':
-        drawBanana(ctx, 34, 33);
-        break;
-      case 'star':
-        drawStar(ctx, 34, 34);
-        break;
-    }
-  }, [type]);
-
-  if (!type) return null;
+    drawItemArtwork(ctx, item, size);
+  }, [item, size]);
 
   return (
     <canvas
       ref={canvasRef}
-      width={68}
-      height={68}
       style={{ width: size, height: size }}
-      className="drop-shadow-[0_4px_10px_rgba(0,0,0,0.65)]"
-      aria-label={type}
+      className={`pointer-events-none select-none ${className}`}
     />
   );
-}
+};

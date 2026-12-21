@@ -1,12 +1,27 @@
-import { useMemo } from 'react';
-import { Pause, Volume2, VolumeX } from 'lucide-react';
-import type { BuiltTrackData, RaceHudState } from '../game/types';
+import { useEffect, useMemo, useState } from 'react';
+import { Camera, Pause, Square, Video, Volume2, VolumeX, Wind } from 'lucide-react';
+import type {
+  BuiltTrackData,
+  CameraMode,
+  PlayerLobbyInfo,
+  RaceHudState,
+} from '../game/types';
 import { ItemIcon } from './ItemIcons';
 
 interface RaceHudProps {
   hud: RaceHudState;
   track: BuiltTrackData | null;
+  racers: PlayerLobbyInfo[];
   muted: boolean;
+  cameraMode: CameraMode;
+  spectateTargetId: string;
+  recordingSupported: boolean;
+  isRecording: boolean;
+  recordElapsedSec: number;
+  recordError: string | null;
+  onChangeCameraMode: (mode: CameraMode) => void;
+  onChangeSpectateTarget: (id: string) => void;
+  onToggleRecord: () => void;
   onToggleMute: () => void;
   onPause: () => void;
   onTouchInput: (key: 'left' | 'right' | 'forward' | 'drift' | 'item', pressed: boolean) => void;
@@ -20,10 +35,10 @@ function ordinalSuffix(rank: number): string {
 }
 
 function rankGradientColor(rank: number): string {
-  if (rank === 1) return '#ffd43b'; // Gold
-  if (rank === 2) return '#cbd5e1'; // Silver
-  if (rank === 3) return '#fb923c'; // Bronze
-  return '#f8fafc'; // White
+  if (rank === 1) return '#ffd43b';
+  if (rank === 2) return '#cbd5e1';
+  if (rank === 3) return '#fb923c';
+  return '#f8fafc';
 }
 
 function formatTime(ms: number): string {
@@ -34,24 +49,69 @@ function formatTime(ms: number): string {
   return `${mins}:${String(secs).padStart(2, '0')}.${String(centi).padStart(2, '0')}`;
 }
 
+function formatRecTime(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  const m = Math.floor(s / 60);
+  return `${m}:${String(s % 60).padStart(2, '0')}`;
+}
+
+const CAMERA_OPTIONS: Array<{ mode: CameraMode; label: string }> = [
+  { mode: 'chase', label: '追従' },
+  { mode: 'overhead', label: '俯瞰' },
+  { mode: 'dynamic', label: 'ダイナミック' },
+];
+
 export function RaceHud({
   hud,
   track,
+  racers,
   muted,
+  cameraMode,
+  spectateTargetId,
+  recordingSupported,
+  isRecording,
+  recordElapsedSec,
+  recordError,
+  onChangeCameraMode,
+  onChangeSpectateTarget,
+  onToggleRecord,
   onToggleMute,
   onPause,
   onTouchInput,
 }: RaceHudProps) {
-  const isFinalLap = hud.lap >= hud.totalLaps && hud.totalLaps > 1;
+  const [showCamPanel, setShowCamPanel] = useState(false);
+  const [isPortrait, setIsPortrait] = useState(() =>
+    typeof window !== 'undefined' ? window.innerHeight > window.innerWidth : false
+  );
 
-  // Build normalized SVG polyline for neon minimap
+  useEffect(() => {
+    const syncOrientation = () => {
+      const w = window.visualViewport?.width ?? window.innerWidth;
+      const h = window.visualViewport?.height ?? window.innerHeight;
+      setIsPortrait(h > w);
+    };
+    syncOrientation();
+    window.addEventListener('resize', syncOrientation);
+    window.addEventListener('orientationchange', syncOrientation);
+    window.visualViewport?.addEventListener('resize', syncOrientation);
+    return () => {
+      window.removeEventListener('resize', syncOrientation);
+      window.removeEventListener('orientationchange', syncOrientation);
+      window.visualViewport?.removeEventListener('resize', syncOrientation);
+    };
+  }, []);
+
+  const isFinalLap = hud.lap >= hud.totalLaps && hud.totalLaps > 1;
+  const remainingRacers = Math.max(0, hud.totalRacers - hud.finishedCount);
+  const showDirectorControls = showCamPanel || isRecording || hud.waitingForFinishers;
+
   const minimapData = useMemo(() => {
     if (!track) return null;
     const { minX, maxX, minZ, maxZ } = track.bounds;
-    const pad = 18;
+    const pad = 16;
     const w = Math.max(1, maxX - minX);
     const h = Math.max(1, maxZ - minZ);
-    const size = 148;
+    const size = isPortrait ? 88 : 144;
     const scale = (size - pad * 2) / Math.max(w, h);
     const offX = (size - w * scale) * 0.5;
     const offY = (size - h * scale) * 0.5;
@@ -70,14 +130,15 @@ export function RaceHud({
       .join(' ');
 
     return { size, pts, toSvg };
-  }, [track]);
+  }, [track, isPortrait]);
 
   const activeItem = hud.rouletteActive ? hud.rouletteDisplay : hud.itemSlot1;
+  const goldenTimeLeft = hud.goldenMushroomTimer ?? 0;
 
   return (
     <div className="fixed inset-0 z-20 pointer-events-none select-none overflow-hidden">
-      {/* Boost / Star Speed Lines Vignette */}
-      {(hud.boostActive || hud.starActive) && (
+      {/* Boost / Star / Slipstream Speed Lines Vignette */}
+      {(hud.boostActive || hud.starActive || hud.slipstreamActive) && (
         <svg
           className="absolute inset-0 w-full h-full speed-lines-active"
           viewBox="0 0 100 100"
@@ -97,114 +158,256 @@ export function RaceHud({
                 y1={y1}
                 x2={x2}
                 y2={y2}
-                stroke={hud.starActive ? (i % 2 === 0 ? '#fde047' : '#38bdf8') : '#e0f2fe'}
-                strokeWidth={i % 3 === 0 ? '0.65' : '0.32'}
-                strokeOpacity="0.65"
+                stroke={
+                  hud.starActive
+                    ? i % 2 === 0
+                      ? '#fde047'
+                      : '#38bdf8'
+                    : hud.slipstreamActive && !hud.boostActive
+                      ? '#bae6fd'
+                      : '#e0f2fe'
+                }
+                strokeWidth={i % 3 === 0 ? '0.62' : '0.3'}
+                strokeOpacity={hud.slipstreamActive && !hud.boostActive ? '0.45' : '0.65'}
               />
             );
           })}
         </svg>
       )}
 
-      {/* Subtle opponent nameplates */}
-      {hud.nameplates
-        .filter((np) => np.visible && np.distance > 4 && np.distance < 75)
-        .map((np) => (
-          <div
-            key={np.id}
-            className="absolute -translate-x-1/2 -translate-y-full text-[11px] font-black hud-text-stroke-sm whitespace-nowrap"
-            style={{ left: np.screenX, top: np.screenY, color: np.color }}
-          >
-            {np.rank}. {np.name}
-          </div>
-        ))}
+      {/* Subtle opponent nameplates (kept behind HUD panels/minimap) */}
+      <div className="absolute inset-0 -z-10 pointer-events-none">
+        {hud.nameplates
+          .filter((np) => np.visible && np.distance > 4 && np.distance < 72)
+          .map((np) => (
+            <div
+              key={np.id}
+              className="absolute -translate-x-1/2 -translate-y-full text-[11px] font-black hud-text-stroke-sm whitespace-nowrap"
+              style={{ left: np.screenX, top: np.screenY, color: np.color }}
+            >
+              {np.rank}. {np.name}
+            </div>
+          ))}
+      </div>
 
-      {/* TOP-LEFT: Glossy Dark Metallic Double Item Slot (inspired by attached PDF Page 3!) */}
-      <div className="absolute top-6 left-7 flex items-start">
-        {/* Small Secondary Bubble */}
+      {/* TOP-LEFT: Clean Double Item Slot */}
+      <div
+        className={`absolute flex items-start ${
+          isPortrait ? 'top-3.5 left-3.5' : 'top-5 left-6'
+        }`}
+      >
         <div
-          className="w-12 h-12 rounded-full flex items-center justify-center relative z-10 -mr-3 mt-1"
+          className={`rounded-full flex items-center justify-center relative z-10 -mr-3 mt-1 ${
+            isPortrait ? 'w-10 h-10' : 'w-12 h-12'
+          }`}
           style={{
-            background: 'radial-gradient(circle at 32% 28%, #4b5563 0%, #111827 72%)',
-            border: '3px solid #374151',
-            boxShadow: '0 6px 14px rgba(0,0,0,0.65)',
+            background: 'radial-gradient(circle at 32% 28%, #475569 0%, #0f172a 74%)',
+            border: '2.5px solid #475569',
+            boxShadow: '0 6px 14px rgba(0,0,0,0.55)',
           }}
         >
-          {hud.itemSlot2 && <ItemIcon type={hud.itemSlot2} size={32} />}
+          {hud.itemSlot2 && <ItemIcon item={hud.itemSlot2} size={isPortrait ? 26 : 32} />}
         </div>
 
-        {/* Big Primary Bubble */}
         <div
-          className="w-24 h-24 rounded-full flex items-center justify-center relative"
+          className={`rounded-full flex items-center justify-center relative ${
+            isPortrait ? 'w-18 h-18' : 'w-24 h-24'
+          }`}
           style={{
-            background: 'radial-gradient(circle at 32% 25%, #52525b 0%, #0f172a 75%)',
-            border: '4px solid #64748b',
-            boxShadow: hud.boostActive
-              ? '0 0 24px rgba(56,189,248,0.8), 0 8px 18px rgba(0,0,0,0.7)'
-              : '0 8px 18px rgba(0,0,0,0.75)',
+            background:
+              goldenTimeLeft > 0
+                ? 'radial-gradient(circle at 32% 25%, #f59e0b 0%, #78350f 85%)'
+                : 'radial-gradient(circle at 32% 25%, #52525b 0%, #0f172a 75%)',
+            border: goldenTimeLeft > 0 ? '4px solid #fde047' : '3.5px solid #64748b',
+            boxShadow:
+              goldenTimeLeft > 0
+                ? '0 0 28px rgba(250,204,21,0.85), 0 8px 18px rgba(0,0,0,0.65)'
+                : hud.boostActive
+                  ? '0 0 24px rgba(56,189,248,0.8), 0 8px 18px rgba(0,0,0,0.65)'
+                  : '0 8px 18px rgba(0,0,0,0.68)',
           }}
         >
-          <div className={hud.rouletteActive ? 'roulette-spin' : ''}>
-            <ItemIcon type={activeItem} size={62} />
-          </div>
+          {activeItem && (
+            <div className={hud.rouletteActive ? 'roulette-spin' : ''}>
+              <ItemIcon item={activeItem} size={isPortrait ? 46 : 62} />
+            </div>
+          )}
           {hud.itemSlot1 === 'triple_mushroom' && hud.itemCharges > 0 && !hud.rouletteActive && (
-            <span className="absolute -bottom-1 -right-1 w-7 h-7 rounded-full bg-amber-400 text-slate-950 font-black text-sm flex items-center justify-center border-2 border-slate-950">
+            <span className="absolute -bottom-1 -right-1 w-7 h-7 rounded-full bg-amber-400 text-slate-950 font-black text-sm flex items-center justify-center shadow-md">
               ×{hud.itemCharges}
+            </span>
+          )}
+          {hud.itemSlot1 === 'golden_mushroom' && goldenTimeLeft > 0 && !hud.rouletteActive && (
+            <span className="absolute -bottom-1.5 -right-1.5 px-2 py-0.5 rounded-full bg-amber-300 text-slate-950 font-mono-num font-black text-xs shadow-md">
+              {goldenTimeLeft.toFixed(1)}s
             </span>
           )}
         </div>
       </div>
 
-      {/* TOP-RIGHT: Race Timer + Utility Controls */}
-      <div className="absolute top-6 right-7 flex items-center gap-3 pointer-events-auto">
-        <div className="text-right mr-1 pointer-events-none">
-          <div className="font-mono-num text-xl font-black text-white hud-text-stroke-sm leading-none">
-            {formatTime(hud.elapsedMs)}
+      {/* TOP-RIGHT: Race Timer + Record / Camera / Mute / Pause */}
+      <div
+        className={`absolute flex flex-col items-end gap-2 pointer-events-auto ${
+          isPortrait ? 'top-3.5 right-3.5' : 'top-5 right-6'
+        }`}
+      >
+        <div className="flex items-center gap-2 sm:gap-2.5">
+          <div className="text-right mr-0.5 pointer-events-none">
+            <div
+              className={`font-mono-num font-black text-white hud-text-stroke-sm leading-none ${
+                isPortrait ? 'text-base' : 'text-xl'
+              }`}
+            >
+              {formatTime(hud.elapsedMs)}
+            </div>
+            {!isPortrait && (
+              <div className="text-[10px] font-bold text-sky-200 hud-text-stroke-sm mt-0.5 tracking-wide">
+                {hud.dataSourceLabel}
+              </div>
+            )}
           </div>
-          <div className="text-[10px] font-bold text-sky-200 hud-text-stroke-sm mt-0.5 tracking-wide">
-            {hud.dataSourceLabel}
-          </div>
+
+          {recordingSupported && (
+            <button
+              type="button"
+              onClick={onToggleRecord}
+              aria-label={isRecording ? '録画を停止して保存' : 'レース動画を録画'}
+              title={isRecording ? '録画停止・保存' : 'ハイライト録画（音声付き）'}
+              className={`h-10 px-2.5 rounded-xl border text-xs font-black flex items-center gap-1.5 cursor-pointer transition-colors ${
+                isRecording
+                  ? 'bg-rose-600 hover:bg-rose-500 border-rose-300 text-white shadow-[0_0_16px_rgba(244,63,94,0.65)]'
+                  : 'bg-slate-950/80 hover:bg-slate-800 border-white/20 text-white'
+              }`}
+            >
+              {isRecording ? (
+                <>
+                  <Square className="w-3.5 h-3.5 fill-white" />
+                  <span className="font-mono-num">{formatRecTime(recordElapsedSec)}</span>
+                </>
+              ) : (
+                <>
+                  <Video className="w-4 h-4 text-rose-300" />
+                  {!isPortrait && <span>REC</span>}
+                </>
+              )}
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setShowCamPanel((v) => !v)}
+            aria-label="カメラ・視点切替"
+            title="視点・対象プレイヤー選択"
+            className={`w-10 h-10 rounded-xl border text-white flex items-center justify-center cursor-pointer transition-colors ${
+              showCamPanel
+                ? 'bg-sky-500/90 border-sky-200 text-slate-950'
+                : 'bg-slate-950/80 hover:bg-slate-800 border-white/20'
+            }`}
+          >
+            <Camera className="w-4.5 h-4.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleMute}
+            aria-label={muted ? 'ミュート解除' : 'ミュート'}
+            className="w-10 h-10 rounded-xl bg-slate-950/80 border border-white/20 text-white flex items-center justify-center hover:bg-slate-800 cursor-pointer"
+          >
+            {muted ? <VolumeX className="w-4.5 h-4.5" /> : <Volume2 className="w-4.5 h-4.5" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={onPause}
+            aria-label="ポーズ"
+            className="w-10 h-10 rounded-xl bg-slate-950/80 border border-white/20 text-white flex items-center justify-center hover:bg-slate-800 cursor-pointer"
+          >
+            <Pause className="w-4.5 h-4.5" />
+          </button>
         </div>
-        <button
-          type="button"
-          onClick={onToggleMute}
-          aria-label={muted ? 'ミュート解除' : 'ミュート'}
-          className="w-10 h-10 rounded-lg bg-slate-950/80 border border-white/20 text-white flex items-center justify-center hover:bg-slate-800 cursor-pointer"
-        >
-          {muted ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
-        </button>
-        <button
-          type="button"
-          onClick={onPause}
-          aria-label="ポーズ"
-          className="w-10 h-10 rounded-lg bg-slate-950/80 border border-white/20 text-white flex items-center justify-center hover:bg-slate-800 cursor-pointer"
-        >
-          <Pause className="w-5 h-5" />
-        </button>
+
+        {/* Recording Error Inline Notice */}
+        {recordError && (
+          <div className="max-w-xs px-3.5 py-2 rounded-xl bg-rose-950/92 border border-rose-400/50 text-rose-200 text-xs font-bold shadow-lg">
+            {recordError}
+          </div>
+        )}
+
+        {/* Camera View & Target Racer Panel (Highlight Recording / Autopilot Spectating) */}
+        {showDirectorControls && (
+          <div className="w-60 sm:w-64 rounded-2xl bg-slate-950/86 backdrop-blur-md border border-white/18 p-3.5 shadow-2xl flex flex-col gap-2.5">
+            <div className="flex items-center justify-between text-[11px] font-black text-sky-200 tracking-wide">
+              <span>視点・カメラ</span>
+              {hud.autopilotActive && (
+                <span className="px-2 py-0.5 rounded-md bg-emerald-400/20 text-emerald-300 border border-emerald-300/35">
+                  AI自動走行中
+                </span>
+              )}
+            </div>
+            <div className="grid grid-cols-3 gap-1.5">
+              {CAMERA_OPTIONS.map((opt) => (
+                <button
+                  key={opt.mode}
+                  type="button"
+                  onClick={() => onChangeCameraMode(opt.mode)}
+                  className={`h-8 rounded-lg text-[11px] font-black transition-colors cursor-pointer ${
+                    cameraMode === opt.mode
+                      ? 'bg-sky-400 text-slate-950'
+                      : 'bg-white/10 text-slate-200 hover:bg-white/18'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            <label className="flex flex-col gap-1">
+              <span className="text-[11px] font-bold text-slate-300">フォーカス対象</span>
+              <select
+                value={spectateTargetId}
+                onChange={(e) => onChangeSpectateTarget(e.target.value)}
+                className="h-9 px-2.5 rounded-lg bg-slate-900 border border-white/20 text-white text-xs font-bold outline-none focus:border-sky-400"
+              >
+                {racers.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        )}
       </div>
 
-      {/* RIGHT EDGE: Neon Track Minimap */}
+      {/* Minimap (repositioned cleanly on Portrait so zero overlap!) */}
       {minimapData && (
         <div
-          className="hidden sm:flex absolute right-5 top-1/2 -translate-y-1/2 items-center justify-center rounded-xl p-1"
+          className={`flex absolute items-center justify-center rounded-xl p-1 ${
+            isPortrait
+              ? 'right-3.5 top-20'
+              : 'right-5 top-1/2 -translate-y-1/2'
+          }`}
           style={{
             background: 'rgba(9, 15, 28, 0.72)',
             border: '1.5px solid rgba(56, 189, 248, 0.45)',
           }}
         >
-          <svg width={minimapData.size} height={minimapData.size} viewBox={`0 0 ${minimapData.size} ${minimapData.size}`}>
+          <svg
+            width={minimapData.size}
+            height={minimapData.size}
+            viewBox={`0 0 ${minimapData.size} ${minimapData.size}`}
+          >
             <polyline
               points={minimapData.pts}
               fill="none"
               stroke="rgba(15, 23, 42, 0.9)"
-              strokeWidth="9"
+              strokeWidth={isPortrait ? '7' : '9'}
               strokeLinejoin="round"
             />
             <polyline
               points={minimapData.pts}
               fill="none"
               stroke="#38bdf8"
-              strokeWidth="3.5"
+              strokeWidth={isPortrait ? '2.8' : '3.5'}
               strokeLinejoin="round"
             />
             {hud.minimapKarts.map((mk) => {
@@ -214,10 +417,10 @@ export function RaceHud({
                   key={mk.id}
                   cx={sx}
                   cy={sy}
-                  r={mk.isLocal ? 6 : 4}
+                  r={mk.isLocal ? (isPortrait ? 4.8 : 6) : isPortrait ? 3.2 : 4}
                   fill={mk.isLocal ? '#fde047' : mk.color}
                   stroke="#0f172a"
-                  strokeWidth="1.8"
+                  strokeWidth="1.5"
                 />
               );
             })}
@@ -225,7 +428,7 @@ export function RaceHud({
         </div>
       )}
 
-      {/* CENTER: Countdown 3-2-1-GO! / Rocket Start / FINAL LAP / Wrong Way */}
+      {/* CENTER BANNERS */}
       {hud.countdown >= 0 && (
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
           <div
@@ -238,22 +441,22 @@ export function RaceHud({
       )}
 
       {hud.countdown <= 0 && hud.rocketState === 'boost' && (
-        <div className="absolute top-28 left-1/2 -translate-x-1/2 pointer-events-none">
-          <div className="px-5 py-1.5 rounded-full bg-gradient-to-r from-sky-500/90 via-cyan-400/90 to-amber-400/90 text-slate-950 font-display font-black italic text-xl md:text-2xl tracking-wide shadow-[0_0_24px_rgba(56,189,248,0.85)] border border-white/70 whitespace-nowrap">
+        <div className="absolute top-24 sm:top-28 left-1/2 -translate-x-1/2 pointer-events-none">
+          <div className="px-5 py-1.5 rounded-full bg-gradient-to-r from-sky-500/90 via-cyan-400/90 to-amber-400/90 text-slate-950 font-display font-black italic text-lg md:text-2xl tracking-wide shadow-[0_0_24px_rgba(56,189,248,0.85)] border border-white/70 whitespace-nowrap">
             ROCKET START!
           </div>
         </div>
       )}
 
       {hud.countdown <= 0 && hud.rocketState === 'stall' && (
-        <div className="absolute top-28 left-1/2 -translate-x-1/2 pointer-events-none">
-          <div className="px-5 py-1.5 rounded-full bg-slate-900/88 text-amber-300 font-black text-base md:text-lg tracking-wider shadow-xl border border-amber-400/50 whitespace-nowrap">
+        <div className="absolute top-24 sm:top-28 left-1/2 -translate-x-1/2 pointer-events-none">
+          <div className="px-5 py-1.5 rounded-full bg-slate-900/90 text-amber-300 font-black text-base md:text-lg tracking-wider shadow-xl border border-amber-400/50 whitespace-nowrap">
             エンスト…
           </div>
         </div>
       )}
 
-      {hud.finalLapBannerTimer > 0 && hud.countdown < 0 && (
+      {hud.finalLapBannerTimer > 0 && hud.countdown < 0 && !hud.localFinished && (
         <div className="absolute top-24 left-1/2 -translate-x-1/2 pointer-events-none">
           <div className="font-display font-black italic text-4xl md:text-6xl text-rose-400 rank-stroke final-lap-pulse whitespace-nowrap">
             FINAL LAP!
@@ -261,31 +464,67 @@ export function RaceHud({
         </div>
       )}
 
-      {hud.wrongWay && (
+      {/* Post-Finish Waiting For All Finishers Banner */}
+      {hud.waitingForFinishers && (
+        <div className="absolute top-20 sm:top-24 left-1/2 -translate-x-1/2 pointer-events-none w-[calc(100%-2rem)] max-w-md">
+          <div className="px-5 py-3 rounded-2xl bg-slate-950/86 backdrop-blur-md border border-emerald-300/45 shadow-2xl text-center flex flex-col gap-0.5">
+            <div className="font-display font-black italic text-xl sm:text-2xl text-amber-300">
+              FINISH! ({hud.rank}{ordinalSuffix(hud.rank)})
+            </div>
+            <div className="text-xs sm:text-sm font-bold text-white">
+              全員ゴール待機中… 残り {remainingRacers}台
+              {hud.postFinishRemainingSec !== undefined && (
+                <span className="ml-2 font-mono-num text-sky-300">
+                  ({Math.max(0, Math.ceil(hud.postFinishRemainingSec))}s)
+                </span>
+              )}
+            </div>
+            <div className="text-[11px] font-bold text-emerald-300">
+              AI自動走行: {hud.autopilotLabel || '譲り巡航'}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {hud.slipstreamActive && !hud.localFinished && hud.countdown < 0 && (
+        <div className="absolute top-24 sm:top-32 left-1/2 -translate-x-1/2 pointer-events-none">
+          <div className="px-4 py-1.5 rounded-full bg-sky-400/90 text-slate-950 font-black text-xs sm:text-sm tracking-wider flex items-center gap-1.5 shadow-[0_0_20px_rgba(56,189,248,0.85)] whitespace-nowrap">
+            <Wind className="w-4 h-4" />
+            SLIPSTREAM!
+          </div>
+        </div>
+      )}
+
+      {hud.wrongWay && !hud.localFinished && (
         <div className="absolute top-36 left-1/2 -translate-x-1/2 pointer-events-none">
-          <div className="px-5 py-2 rounded-lg bg-rose-600/95 text-white font-black text-xl tracking-wider shadow-xl">
+          <div className="px-5 py-2 rounded-lg bg-rose-600/95 text-white font-black text-lg sm:text-xl tracking-wider shadow-xl">
             逆走！ 方向転換
           </div>
         </div>
       )}
 
-      {/* BOTTOM-LEFT: Dynamic Bold Italic Rank Badge (PDF Page 6!) */}
-      <div className="absolute bottom-6 left-7 flex items-end gap-3">
+      {/* BOTTOM-LEFT: Bold Italic Rank Badge */}
+      <div
+        className={`absolute flex items-end gap-2.5 ${
+          isPortrait ? 'bottom-28 left-3.5' : 'bottom-6 left-7'
+        }`}
+      >
         <div
           key={hud.rank}
           className="font-display font-black italic leading-none rank-pop flex items-baseline"
           style={{ color: rankGradientColor(hud.rank) }}
         >
-          <span className="text-7xl md:text-8xl rank-stroke">{hud.rank}</span>
-          <span className="text-3xl md:text-4xl hud-text-stroke ml-0.5">
+          <span className={`${isPortrait ? 'text-5xl' : 'text-7xl md:text-8xl'} rank-stroke`}>
+            {hud.rank}
+          </span>
+          <span className={`${isPortrait ? 'text-2xl' : 'text-3xl md:text-4xl'} hud-text-stroke ml-0.5`}>
             {ordinalSuffix(hud.rank)}
           </span>
         </div>
 
-        {/* Drift Mini-Turbo Charge Indicator */}
         {hud.driftTier > 0 && (
           <div
-            className="mb-3 px-2.5 py-1 rounded-md text-xs font-black text-slate-950 uppercase"
+            className="mb-2 px-2.5 py-1 rounded-md text-[11px] font-black text-slate-950 uppercase"
             style={{
               background:
                 hud.driftTier === 3
@@ -300,54 +539,73 @@ export function RaceHud({
         )}
       </div>
 
-      {/* BOTTOM-RIGHT: Clean Glassmorphism Panel (LAP / COINS only — no speedometer!) */}
+      {/* BOTTOM-RIGHT: Clean LAP / COINS Panel (zero speedometer!) */}
       <div
-        className="absolute bottom-6 right-7 px-7 py-4 rounded-2xl flex items-center gap-7 border border-white/20 shadow-[0_10px_28px_rgba(0,0,0,0.45)]"
+        className={`absolute rounded-2xl flex items-center border border-white/20 shadow-[0_10px_28px_rgba(0,0,0,0.45)] ${
+          isPortrait
+            ? 'bottom-28 right-3.5 px-4 py-2.5 gap-4'
+            : 'bottom-6 right-7 px-7 py-4 gap-7'
+        }`}
         style={{ background: 'rgba(10, 16, 30, 0.84)' }}
       >
         <div className="text-center">
           <div
-            className={`text-[11px] font-black tracking-widest leading-none mb-1 ${
+            className={`text-[10px] sm:text-[11px] font-black tracking-widest leading-none mb-1 ${
               isFinalLap ? 'text-rose-400 final-lap-pulse' : 'text-sky-200/80'
             }`}
           >
             {isFinalLap ? 'FINAL LAP!' : 'LAP'}
           </div>
           <div
-            className={`font-display font-black text-3xl md:text-4xl leading-none font-mono-num ${
-              isFinalLap ? 'text-rose-400 final-lap-pulse' : 'text-white'
-            }`}
+            className={`font-display font-black leading-none font-mono-num ${
+              isPortrait ? 'text-2xl' : 'text-3xl md:text-4xl'
+            } ${isFinalLap ? 'text-rose-400 final-lap-pulse' : 'text-white'}`}
           >
             {hud.lap}
-            <span className={`text-lg md:text-xl ${isFinalLap ? 'text-rose-300/80' : 'text-slate-400'}`}>
+            <span
+              className={`${isPortrait ? 'text-sm' : 'text-lg md:text-xl'} ${
+                isFinalLap ? 'text-rose-300/80' : 'text-slate-400'
+              }`}
+            >
               /{hud.totalLaps}
             </span>
           </div>
         </div>
 
-        <div className="w-px h-11 bg-white/20" />
+        <div className={`${isPortrait ? 'h-8' : 'h-11'} w-px bg-white/20`} />
 
         <div className="text-center">
-          <div className="text-[11px] font-black text-amber-300 tracking-widest leading-none mb-1">
+          <div className="text-[10px] sm:text-[11px] font-black text-amber-300 tracking-widest leading-none mb-1">
             COINS
           </div>
-          <div className="font-mono-num font-black text-3xl md:text-4xl leading-none text-amber-400">
+          <div
+            className={`font-mono-num font-black leading-none text-amber-400 ${
+              isPortrait ? 'text-2xl' : 'text-3xl md:text-4xl'
+            }`}
+          >
             {String(hud.coins).padStart(2, '0')}
-            <span className="text-lg md:text-xl text-amber-200/70">/10</span>
+            <span className={`${isPortrait ? 'text-sm' : 'text-lg md:text-xl'} text-amber-200/70`}>
+              /10
+            </span>
           </div>
         </div>
       </div>
 
-      {/* Touch Controls for Narrow Mobile Screens */}
-      <div className="sm:hidden fixed bottom-24 left-3 right-3 flex items-center justify-between pointer-events-none">
-        <div className="flex gap-2 pointer-events-auto">
+      {/* Touch Controls for Portrait / Narrow Mobile Screens */}
+      <div
+        className={`${
+          isPortrait ? 'flex' : 'sm:hidden flex'
+        } fixed bottom-4 left-3.5 right-3.5 items-end justify-between pointer-events-none`}
+      >
+        <div className="flex gap-2.5 pointer-events-auto">
           <button
             type="button"
             aria-label="左に曲がる"
             onPointerDown={() => onTouchInput('left', true)}
             onPointerUp={() => onTouchInput('left', false)}
             onPointerLeave={() => onTouchInput('left', false)}
-            className="w-12 h-12 rounded-xl bg-slate-950/75 border border-white/25 text-white font-black text-lg"
+            onPointerCancel={() => onTouchInput('left', false)}
+            className="w-15 h-15 rounded-2xl bg-slate-950/78 border border-white/25 text-white font-black text-2xl active:bg-sky-500/70"
           >
             ◀
           </button>
@@ -357,20 +615,37 @@ export function RaceHud({
             onPointerDown={() => onTouchInput('right', true)}
             onPointerUp={() => onTouchInput('right', false)}
             onPointerLeave={() => onTouchInput('right', false)}
-            className="w-12 h-12 rounded-xl bg-slate-950/75 border border-white/25 text-white font-black text-lg"
+            onPointerCancel={() => onTouchInput('right', false)}
+            className="w-15 h-15 rounded-2xl bg-slate-950/78 border border-white/25 text-white font-black text-2xl active:bg-sky-500/70"
           >
             ▶
           </button>
         </div>
-        <div className="flex gap-2 pointer-events-auto">
+
+        <div className="flex gap-2 pointer-events-auto items-end">
+          <button
+            type="button"
+            aria-label="ドリフト"
+            onPointerDown={() => onTouchInput('drift', true)}
+            onPointerUp={() => onTouchInput('drift', false)}
+            onPointerLeave={() => onTouchInput('drift', false)}
+            onPointerCancel={() => onTouchInput('drift', false)}
+            className="w-13 h-13 rounded-2xl bg-violet-500/88 text-white font-black text-[10px] active:bg-violet-400"
+          >
+            DRIFT
+          </button>
           <button
             type="button"
             aria-label="アイテム使用"
             onPointerDown={() => onTouchInput('item', true)}
             onPointerUp={() => onTouchInput('item', false)}
-            className="w-12 h-12 rounded-xl bg-amber-400/90 text-slate-950 font-black text-xs"
+            className={`w-14 h-14 rounded-2xl font-black text-xs active:scale-95 transition-transform ${
+              goldenTimeLeft > 0
+                ? 'bg-amber-300 text-slate-950 shadow-[0_0_20px_rgba(250,204,21,0.9)]'
+                : 'bg-amber-400/92 text-slate-950'
+            }`}
           >
-            ITEM
+            {goldenTimeLeft > 0 ? '連打!' : 'ITEM'}
           </button>
           <button
             type="button"
@@ -378,7 +653,8 @@ export function RaceHud({
             onPointerDown={() => onTouchInput('forward', true)}
             onPointerUp={() => onTouchInput('forward', false)}
             onPointerLeave={() => onTouchInput('forward', false)}
-            className="w-14 h-12 rounded-xl bg-sky-500/90 text-slate-950 font-black text-xs"
+            onPointerCancel={() => onTouchInput('forward', false)}
+            className="w-16 h-16 rounded-2xl bg-sky-400/92 text-slate-950 font-black text-sm active:bg-sky-300"
           >
             GO
           </button>

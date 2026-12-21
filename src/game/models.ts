@@ -893,8 +893,8 @@ export function createBananaMesh(): THREE.Group {
   return g;
 }
 
-/** High-precision hexagonal-paneled Green / Red Shell projectile with thick white rim */
-export function createShellMesh(kind: 'green_shell' | 'red_shell'): THREE.Group {
+/** High-precision hexagonal-paneled Green / Red / Spiked Blue Shell projectile */
+export function createShellMesh(kind: 'green_shell' | 'red_shell' | 'blue_shell'): THREE.Group {
   const g = new THREE.Group();
   const carapaceTex = createShellCarapaceTexture(kind);
 
@@ -902,10 +902,12 @@ export function createShellMesh(kind: 'green_shell' | 'red_shell'): THREE.Group 
     new THREE.SphereGeometry(0.62, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.58),
     new THREE.MeshPhysicalMaterial({
       map: carapaceTex,
-      roughness: 0.18,
-      metalness: 0.12,
-      clearcoat: 0.85,
-      clearcoatRoughness: 0.12,
+      roughness: kind === 'blue_shell' ? 0.14 : 0.18,
+      metalness: kind === 'blue_shell' ? 0.25 : 0.12,
+      clearcoat: 0.9,
+      clearcoatRoughness: 0.1,
+      emissive: kind === 'blue_shell' ? 0x1d4ed8 : 0x000000,
+      emissiveIntensity: kind === 'blue_shell' ? 0.35 : 0,
     })
   );
   dome.position.y = 0.24;
@@ -929,6 +931,45 @@ export function createShellMesh(kind: 'green_shell' | 'red_shell'): THREE.Group 
   );
   belly.position.y = 0.11;
   g.add(belly);
+
+  // Iconic spiky crest + side fins for Blue Shell!
+  if (kind === 'blue_shell') {
+    const spikeMat = new THREE.MeshStandardMaterial({
+      color: 0xf8fafc,
+      roughness: 0.22,
+      metalness: 0.15,
+    });
+    const spikeRing = [
+      { x: 0, y: 0.84, z: 0, rx: 0, rz: 0, s: 1.15 },
+      { x: 0.36, y: 0.68, z: 0.2, rx: 0.25, rz: -0.58, s: 0.85 },
+      { x: -0.36, y: 0.68, z: 0.2, rx: 0.25, rz: 0.58, s: 0.85 },
+      { x: 0.36, y: 0.68, z: -0.22, rx: -0.25, rz: -0.58, s: 0.85 },
+      { x: -0.36, y: 0.68, z: -0.22, rx: -0.25, rz: 0.58, s: 0.85 },
+      { x: 0, y: 0.65, z: 0.44, rx: 0.65, rz: 0, s: 0.8 },
+      { x: 0, y: 0.65, z: -0.44, rx: -0.65, rz: 0, s: 0.8 },
+    ];
+    const coneGeo = new THREE.ConeGeometry(0.115, 0.34, 8);
+    for (const sp of spikeRing) {
+      const m = new THREE.Mesh(coneGeo, spikeMat);
+      m.position.set(sp.x, sp.y, sp.z);
+      m.rotation.set(sp.rx, 0, sp.rz);
+      m.scale.setScalar(sp.s);
+      g.add(m);
+    }
+    const wingGeo = new THREE.BoxGeometry(0.55, 0.08, 0.28);
+    const wingMat = new THREE.MeshStandardMaterial({
+      color: 0xe0f2fe,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 0.45,
+      roughness: 0.25,
+    });
+    for (const side of [-1, 1]) {
+      const wing = new THREE.Mesh(wingGeo, wingMat);
+      wing.position.set(side * 0.78, 0.42, -0.05);
+      wing.rotation.z = side * 0.28;
+      g.add(wing);
+    }
+  }
 
   return g;
 }
@@ -1860,8 +1901,8 @@ export function buildTrackWorldMesh(
           p.z + track.normals[i].z * side * (hw + 0.94)
         )
     );
-    const rCurve = new THREE.CatmullRomCurve3(railPts, true);
-    group.add(new THREE.Mesh(trackGeo(new THREE.TubeGeometry(rCurve, n, 0.11, 5, true)), railMat));
+    const rCurve = new THREE.CatmullRomCurve3(railPts, true, 'catmullrom', 0.35);
+    group.add(new THREE.Mesh(trackGeo(new THREE.TubeGeometry(rCurve, n * 2, 0.11, 5, true)), railMat));
   }
 
   // Curve warning arrow signs before sharp turns

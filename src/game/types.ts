@@ -41,10 +41,22 @@ export type GliderId = 'super_wing' | 'cloud_kite' | 'cyber_delta' | 'gold_parag
 export type ItemType =
   | 'mushroom'
   | 'triple_mushroom'
+  | 'golden_mushroom'
   | 'green_shell'
   | 'red_shell'
+  | 'blue_shell'
   | 'banana'
   | 'star';
+
+export type CameraMode = 'chase' | 'overhead' | 'dynamic';
+
+export interface AiStrategyHint {
+  lookAheadSteps: number;
+  laneBias: number;
+  itemAggression: number;
+  gapJumpConfidence: number;
+  tacticLabel: string;
+}
 
 export type CpuDifficulty = 'easy' | 'normal' | 'hard';
 
@@ -279,9 +291,14 @@ export interface KartState {
   itemSlot1: ItemType | null;
   itemSlot2: ItemType | null;
   itemCharges: number; // e.g., 3 for triple_mushroom
+  goldenMushroomTimer?: number; // active duration for unlimited rapid bursts
   rouletteTimer: number;
   rouletteDisplay: ItemType | null;
   coins: number; // 0..10
+
+  // Slipstream drafting
+  slipstreamCharge?: number; // 0..1.05s behind a rival
+  slipstreamActive?: boolean;
 
   // Race progress
   lap: number;
@@ -293,10 +310,11 @@ export interface KartState {
   finishTimeMs: number | null;
   rank: number;
 
-  // CPU helper
+  // CPU / Autopilot helper
   cpuLaneBias: number;
   cpuDecisionTimer: number;
   cpuStuckTimer: number;
+  aiStrategy?: AiStrategyHint;
 }
 
 export interface HazardEntity {
@@ -316,7 +334,7 @@ export interface HazardEntity {
 
 export interface ProjectileEntity {
   id: string;
-  type: 'green_shell' | 'red_shell';
+  type: 'green_shell' | 'red_shell' | 'blue_shell';
   ownerId: string;
   targetId: string | null;
   x: number;
@@ -377,18 +395,27 @@ export interface RaceHudState {
   itemSlot1: ItemType | null;
   itemSlot2: ItemType | null;
   itemCharges: number;
+  goldenMushroomTimer?: number;
   rouletteActive: boolean;
   rouletteDisplay: ItemType | null;
   boostActive: boolean;
   starActive: boolean;
   spinActive: boolean;
+  slipstreamActive?: boolean;
   rocketState: 'none' | 'boost' | 'stall';
+  rocketFxTimer?: number;
   gliding: boolean;
   driftTier: 0 | 1 | 2 | 3;
   wrongWay: boolean;
   elapsedMs: number;
   localFinished: boolean;
   finishedCount: number;
+  waitingForFinishers?: boolean;
+  postFinishRemainingSec?: number;
+  autopilotActive?: boolean;
+  autopilotLabel?: string;
+  cameraMode?: CameraMode;
+  spectateTargetId?: string;
   localFinishTimeMs: number | null;
   dataSourceLabel: string;
   minimapKarts: Array<{

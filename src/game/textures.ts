@@ -321,10 +321,16 @@ export function createItemBoxTexture(): THREE.CanvasTexture {
 }
 
 /** Hexagonal glossy shell carapace texture with crisp white/cream panel seams */
-export function createShellCarapaceTexture(kind: 'green_shell' | 'red_shell'): THREE.CanvasTexture {
+export function createShellCarapaceTexture(
+  kind: 'green_shell' | 'red_shell' | 'blue_shell'
+): THREE.CanvasTexture {
   const [canvas, ctx] = makeCanvas(256, 256);
   const grad = ctx.createRadialGradient(128, 96, 18, 128, 128, 150);
-  if (kind === 'red_shell') {
+  if (kind === 'blue_shell') {
+    grad.addColorStop(0, '#7dd3fc');
+    grad.addColorStop(0.48, '#2563eb');
+    grad.addColorStop(1, '#1e3a8a');
+  } else if (kind === 'red_shell') {
     grad.addColorStop(0, '#ff8787');
     grad.addColorStop(0.5, '#dc2626');
     grad.addColorStop(1, '#7f1d1d');
