@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { Users, Play, LogIn, Volume2, VolumeX, Settings } from 'lucide-react';
+import { Users, Play, LogIn, Volume2, VolumeX, Settings, Loader2 } from 'lucide-react';
 import { buildKartMesh } from '../game/models';
 import { createGlobeWireframeTexture } from '../game/textures';
 import { normalizeRoomCode } from '../net/peerManager';
@@ -23,6 +23,7 @@ interface TitleMenuProps {
   onJoinRoom: (code: string) => void;
   netError: string | null;
   connecting: boolean;
+  statusDetail?: string | null;
 }
 
 export function TitleMenu({
@@ -39,6 +40,7 @@ export function TitleMenu({
   onJoinRoom,
   netError,
   connecting,
+  statusDetail,
 }: TitleMenuProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [joinMode, setJoinMode] = useState(false);
@@ -243,12 +245,12 @@ export function TitleMenu({
       </div>
 
       {/* Main Title Overlay */}
-      <div className="relative z-10 flex flex-col justify-between w-full h-full p-10 md:p-14 pointer-events-none">
+      <div className="relative z-10 flex flex-col justify-between w-full h-full px-7 pt-4 pb-5 md:px-10 md:pt-5 md:pb-6 pointer-events-none overflow-y-auto">
         {/* Top / Center Logo Lockup */}
-        <div className="flex flex-col items-start max-w-2xl mt-3 md:mt-6">
-          <div className="relative w-full max-w-[540px] gkw-logo-float">
+        <div className="flex flex-col items-start max-w-2xl">
+          <div className="relative w-full max-w-[310px] md:max-w-[360px] gkw-logo-float">
             {!logoFailed ? (
-              <div className="relative overflow-hidden p-1.5">
+              <div className="relative overflow-hidden">
                 <img
                   src={ATTACHED_LOGO_SRC}
                   alt="GEO KART WORLD"
@@ -336,14 +338,14 @@ export function TitleMenu({
             )}
           </div>
 
-          <p className="mt-2 text-sm md:text-base font-bold text-sky-200/90 tracking-wide">
+          <p className="mt-1.5 text-xs md:text-sm font-bold text-sky-200/90 tracking-wide">
             世界20都市・全60コースの実在道路を駆け抜ける3Dオンライン対戦レース
           </p>
         </div>
 
         {/* Bottom-left Action Panel (Player Name + 3 Chamfered Card Buttons) */}
-        <div className="pointer-events-auto flex flex-col gap-5 max-w-md w-full mb-3">
-          <div className="flex flex-col gap-2">
+        <div className="pointer-events-auto flex flex-col gap-2.5 max-w-md w-full mt-3">
+          <div className="flex flex-col gap-1">
             <label htmlFor="player-name-input" className="text-xs font-bold text-sky-200 tracking-wide">
               レーサー名
             </label>
@@ -354,19 +356,19 @@ export function TitleMenu({
               value={playerName}
               onChange={(e) => onPlayerNameChange(e.target.value)}
               placeholder="名前を入力"
-              className="w-full h-12 px-4 rounded-xl bg-slate-950/85 border border-sky-400/50 text-white font-bold text-base focus:outline-none focus:border-amber-400"
+              className="w-full h-10 px-3.5 rounded-xl bg-slate-950/85 border border-sky-400/50 text-white font-bold text-sm focus:outline-none focus:border-amber-400"
             />
           </div>
 
-          <div className="grid grid-cols-1 gap-3.5">
+          <div className="grid grid-cols-1 gap-2.5">
             <button
               type="button"
               data-start="true"
               onClick={onPlaySolo}
-              className="chamfer-btn h-14 px-6 bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-lg flex items-center justify-between transition-transform hover:translate-x-1 cursor-pointer shadow-lg"
+              className="chamfer-btn h-12 px-5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-base flex items-center justify-between transition-transform hover:translate-x-1 cursor-pointer shadow-lg"
             >
               <span className="flex items-center gap-3">
-                <Play className="w-6 h-6 fill-slate-950" />
+                <Play className="w-5 h-5 fill-slate-950" />
                 一人で遊ぶ
               </span>
               <span className="text-xs font-bold opacity-80">ワールド選択へ</span>
@@ -376,7 +378,7 @@ export function TitleMenu({
               type="button"
               onClick={onCreateRoom}
               disabled={connecting}
-              className="chamfer-btn h-13 px-6 bg-sky-500 hover:bg-sky-400 disabled:opacity-60 text-slate-950 font-black text-base flex items-center justify-between transition-transform hover:translate-x-1 cursor-pointer shadow-lg"
+              className="chamfer-btn h-11 px-5 bg-sky-500 hover:bg-sky-400 disabled:opacity-60 text-slate-950 font-black text-sm flex items-center justify-between transition-transform hover:translate-x-1 cursor-pointer shadow-lg"
             >
               <span className="flex items-center gap-3">
                 <Users className="w-5 h-5" />
@@ -389,7 +391,7 @@ export function TitleMenu({
               type="button"
               onClick={() => setJoinMode((v) => !v)}
               disabled={connecting}
-              className="chamfer-btn h-13 px-6 bg-slate-900/90 hover:bg-slate-800 border border-white/25 text-white font-black text-base flex items-center justify-between transition-transform hover:translate-x-1 cursor-pointer"
+              className="chamfer-btn h-11 px-5 bg-slate-900/90 hover:bg-slate-800 border border-white/25 text-white font-black text-sm flex items-center justify-between transition-transform hover:translate-x-1 cursor-pointer"
             >
               <span className="flex items-center gap-3">
                 <LogIn className="w-5 h-5 text-sky-400" />
@@ -400,23 +402,34 @@ export function TitleMenu({
           </div>
 
           {joinMode && (
-            <form onSubmit={handleSubmitJoin} className="flex gap-2 mt-1">
+            <form onSubmit={handleSubmitJoin} className="flex gap-2">
               <input
                 type="text"
                 value={codeInput}
                 onChange={(e) => setCodeInput(normalizeRoomCode(e.target.value))}
                 placeholder="6桁コード (例: K8M4X2)"
                 aria-label="ルームコード"
-                className="flex-1 h-11 px-3 rounded-lg bg-slate-950/90 border border-sky-400/60 text-amber-300 font-mono-num font-bold tracking-widest uppercase focus:outline-none"
+                className="flex-1 h-10 px-3 rounded-lg bg-slate-950/90 border border-sky-400/60 text-amber-300 font-mono-num font-bold tracking-widest uppercase focus:outline-none"
               />
               <button
                 type="submit"
                 disabled={connecting || codeInput.length !== 6}
-                className="h-11 px-5 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-black cursor-pointer whitespace-nowrap"
+                className="h-10 px-5 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-black cursor-pointer whitespace-nowrap"
               >
                 {connecting ? '接続中...' : '参加'}
               </button>
             </form>
+          )}
+
+          {connecting && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="flex items-center gap-2 text-xs font-bold text-sky-200 bg-sky-950/80 border border-sky-400/45 rounded-md px-3 py-2"
+            >
+              <Loader2 className="w-4 h-4 animate-spin text-sky-300 shrink-0" />
+              <span>{statusDetail || 'サーバーに接続中...'}</span>
+            </div>
           )}
 
           {netError && (

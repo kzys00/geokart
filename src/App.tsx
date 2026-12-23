@@ -205,6 +205,7 @@ export default function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [netStatus, setNetStatus] = useState<'idle' | 'connecting' | 'connected' | 'error'>('idle');
   const [netError, setNetError] = useState<string | null>(null);
+  const [netStage, setNetStage] = useState<string | null>(null);
 
   const [activeTrack, setActiveTrack] = useState<BuiltTrackData | null>(() =>
     autostart ? buildFallbackTrackSync('tokyo_avenue') : null
@@ -309,9 +310,14 @@ export default function App() {
   const ensurePeerManager = () => {
     if (peerManagerRef.current) return peerManagerRef.current;
     const mgr = new PeerRoomManager({
-      onStatusChange: (status, err) => {
+      onStatusChange: (status, err, detail) => {
         setNetStatus(status);
-        if (err) setNetError(err);
+        if (err) {
+          setNetError(err);
+        } else if (status === 'connected' || status === 'idle') {
+          setNetError(null);
+        }
+        setNetStage(status === 'connecting' ? (detail ?? 'サーバーに接続中...') : null);
       },
       onLobbyUpdate: (p, s, lid) => {
         setLobbyPlayers(p);
@@ -358,6 +364,7 @@ export default function App() {
     setLocalPlayerId('local_p1');
     setLobbyPlayers([soloP]);
     setNetError(null);
+    setNetStage(null);
     setScreen('lobby');
   };
 
@@ -365,6 +372,7 @@ export default function App() {
     soundEngine.unlock();
     soundEngine.playClick();
     setNetError(null);
+    setNetStage('サーバーに接続中...');
     setPlayMode('host');
     const mgr = ensurePeerManager();
     try {
@@ -377,8 +385,10 @@ export default function App() {
         roomSettings.timeOfDay
       );
       setRoomId(code);
+      setNetStage(null);
       setScreen('lobby');
     } catch (err) {
+      setNetStage(null);
       setNetError(err instanceof Error ? err.message : 'ルーム作成に失敗しました');
     }
   };
@@ -387,13 +397,16 @@ export default function App() {
     soundEngine.unlock();
     soundEngine.playClick();
     setNetError(null);
+    setNetStage('サーバーに接続中...');
     setPlayMode('client');
     const mgr = ensurePeerManager();
     try {
       await mgr.joinRoom(code, playerName.trim() || 'RACER', chassisId, tireId, gliderId);
-      setRoomId(code);
+      setRoomId(mgr.getRoomId());
+      setNetStage(null);
       setScreen('lobby');
     } catch (err) {
+      setNetStage(null);
       setNetError(err instanceof Error ? err.message : 'ルーム参加に失敗しました');
     }
   };
@@ -476,6 +489,7 @@ export default function App() {
     setIsReady(false);
     setGpCourseIdx(0);
     setGpStandings([]);
+    setNetStage(null);
     setScreen('title');
   };
 
@@ -515,6 +529,7 @@ export default function App() {
           onJoinRoom={handleJoinRoom}
           netError={netError}
           connecting={netStatus === 'connecting'}
+          statusDetail={netStage}
         />
       )}
 
