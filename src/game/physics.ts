@@ -1,4 +1,5 @@
 import { computeKartPhysics, ITEM_META, rollWeightedItem } from './catalog';
+import { computeGeminiAutopilotInput, computeGeminiCpuInput } from './geminiDriveAi';
 import {
   RAMP_HEIGHT,
   RAMP_LENGTH,
@@ -20,7 +21,7 @@ import type {
 
 const GRAVITY = 28.0;
 const KART_RADIUS = 1.15;
-const GUARDRAIL_LIMIT_PAD = 0.05; // Kart wheels kiss the curb right up to the visual rail at hw + 0.92
+const GUARDRAIL_LIMIT_PAD = -0.35; // Keep kart wheels strictly inside the painted road edge, never clipping curbs/rails
 
 /**
  * Pure countdown Rocket Start evaluator:
@@ -59,7 +60,9 @@ export function createInitialKarts(
     const pt = track.points[splineIdx];
     const tan = track.tangents[splineIdx];
     const norm = track.normals[splineIdx];
-    const latOffset = (col - 1.5) * 4.2;
+    // Clamp starting grid columns comfortably inside the road (well clear of curbs & guardrails!)
+    const colGap = Math.min(3.5, Math.max(2.2, (track.roadHalfWidth - 3.6) / 1.5));
+    const latOffset = (col - 1.5) * colGap;
     const heading = Math.atan2(tan.x, tan.z);
 
     return {
@@ -172,7 +175,7 @@ export function createTrackCoins(track: BuiltTrackData): CoinState[] {
 }
 
 export const GOLDEN_MUSHROOM_DURATION = 7.5;
-export const SLIPSTREAM_CHARGE_THRESHOLD = 1.05;
+export const SLIPSTREAM_CHARGE_THRESHOLD = 1.5;
 export const SLIPSTREAM_SPEED_MULT = 1.18;
 
 export interface PhysicsCallbacks {
@@ -190,62 +193,17 @@ export interface PhysicsCallbacks {
   onSpawnProjectile?: (projectile: ProjectileEntity) => void;
 }
 
-/** Smooth, safe post-finish Autopilot that keeps the outer line clear for trailing racers */
+/** Smooth, safe post-finish Autopilot powered by local Gemini-Drive AI */
 export function computeAutopilotInput(
   kart: KartState,
   track: BuiltTrackData,
   allKarts: KartState[],
   hazards: HazardEntity[] = []
 ): InputState {
-  const n = track.points.length;
-  const maxLane = Math.max(4.0, track.roadHalfWidth - 2.6);
-  const lookAhead = kart.aiStrategy?.lookAheadSteps ?? 10;
-  const targetIdx = (kart.waypointIdx + lookAhead) % n;
-  const pt = track.points[targetIdx];
-  const norm = track.normals[targetIdx];
-
-  // Check if any non-finished rival is close behind and move laterally out of their way
-  let safeLane = kart.aiStrategy?.laneBias ?? maxLane * 0.72;
-  const nearestSelf = sampleNearestTrackPoint(track, kart.x, kart.z, kart.waypointIdx);
-  for (const other of allKarts) {
-    if (other.id === kart.id || other.finished) continue;
-    const dist = Math.hypot(other.x - kart.x, other.z - kart.z);
-    if (dist < 42 && other.trackProgress < kart.trackProgress) {
-      const nearestOther = sampleNearestTrackPoint(track, other.x, other.z, other.waypointIdx);
-      safeLane = nearestOther.signedOffset >= 0 ? -maxLane * 0.78 : maxLane * 0.78;
-      break;
-    }
-  }
-
-  // Dodge nearby hazards smoothly
-  for (const h of hazards) {
-    const dist = Math.hypot(h.x - kart.x, h.z - kart.z);
-    if (dist < 22) {
-      const nh = sampleNearestTrackPoint(track, h.x, h.z, kart.waypointIdx);
-      if (Math.abs(nh.signedOffset - safeLane) < 4.5) {
-        safeLane = nh.signedOffset >= 0 ? -maxLane * 0.82 : maxLane * 0.82;
-      }
-    }
-  }
-
-  const clampedLane = Math.max(-maxLane, Math.min(maxLane, safeLane));
-  kart.cpuLaneBias += (clampedLane - kart.cpuLaneBias) * 0.08;
-
-  const tx = pt.x + norm.x * kart.cpuLaneBias;
-  const tz = pt.z + norm.z * kart.cpuLaneBias;
-  const desiredHeading = Math.atan2(tx - kart.x, tz - kart.z);
-  const diff = normalizeAngle(desiredHeading - kart.heading);
-
-  return {
-    forward: true,
-    backward: false,
-    left: diff > 0.07,
-    right: diff < -0.07,
-    drift: Math.abs(diff) > 0.5 && Math.abs(nearestSelf.signedOffset) < maxLane * 0.9 && kart.speed > 20,
-    itemJustPressed: false,
-  };
+  return computeGeminiAutopilotInput(kart, track, allKarts, hazards);
 }
 
+/** Smart CPU controller powered by pure local Gemini-Drive AI (zero external API calls) */
 export function computeCpuInput(
   kart: KartState,
   track: BuiltTrackData,
@@ -254,114 +212,7 @@ export function computeCpuInput(
   dt: number,
   hazards: HazardEntity[] = []
 ): InputState {
-  if (kart.finished) {
-    return computeAutopilotInput(kart, track, allKarts, hazards);
-  }
-
-  const n = track.points.length;
-  const defaultLook = difficulty === 'hard' ? 7 : difficulty === 'normal' ? 9 : 12;
-  const lookAhead = Math.round(kart.aiStrategy?.lookAheadSteps ?? defaultLook);
-  const targetIdx = (kart.waypointIdx + lookAhead) % n;
-  const pt = track.points[targetIdx];
-  const norm = track.normals[targetIdx];
-  const maxLane = Math.max(3.6, track.roadHalfWidth - 3.0);
-
-  kart.cpuDecisionTimer -= dt;
-  if (kart.cpuDecisionTimer <= 0) {
-    kart.cpuDecisionTimer = difficulty === 'hard' ? 0.65 + Math.random() * 0.55 : 1.15 + Math.random() * 1.1;
-    let baseLane =
-      kart.aiStrategy?.laneBias ??
-      (difficulty === 'hard'
-        ? Math.sign(track.curvatures[targetIdx]) * Math.min(maxLane, 5.6)
-        : (Math.random() - 0.5) * maxLane * 1.6);
-
-    // Opportunistic slipstream seek on straights for normal/hard CPUs
-    if (difficulty !== 'easy' && Math.abs(track.curvatures[targetIdx]) < 0.015) {
-      const aheadDraft = allKarts.find((other) => {
-        if (other.id === kart.id || other.finished) return false;
-        const d = Math.hypot(other.x - kart.x, other.z - kart.z);
-        return d >= 6 && d <= 24 && other.trackProgress > kart.trackProgress;
-      });
-      if (aheadDraft) {
-        const na = sampleNearestTrackPoint(track, aheadDraft.x, aheadDraft.z, aheadDraft.waypointIdx);
-        baseLane = na.signedOffset;
-      }
-    }
-
-    kart.cpuLaneBias = Math.max(-maxLane, Math.min(maxLane, baseLane));
-  }
-
-  // Reactive banana / hazard dodge override
-  for (const h of hazards) {
-    const dx = h.x - kart.x;
-    const dz = h.z - kart.z;
-    const d = Math.hypot(dx, dz);
-    if (d < 20) {
-      const fwdDot = dx * Math.sin(kart.heading) + dz * Math.cos(kart.heading);
-      if (fwdDot > 1.5) {
-        const nh = sampleNearestTrackPoint(track, h.x, h.z, kart.waypointIdx);
-        const dodgeLane = nh.signedOffset >= 0 ? -maxLane * 0.72 : maxLane * 0.72;
-        kart.cpuLaneBias += (dodgeLane - kart.cpuLaneBias) * Math.min(1, dt * 8);
-        break;
-      }
-    }
-  }
-
-  const tx = pt.x + norm.x * kart.cpuLaneBias;
-  const tz = pt.z + norm.z * kart.cpuLaneBias;
-  const desiredHeading = Math.atan2(tx - kart.x, tz - kart.z);
-  const diff = normalizeAngle(desiredHeading - kart.heading);
-
-  const sharpTurn = Math.abs(diff) > 0.34;
-  const shouldDrift = difficulty !== 'easy' && sharpTurn && kart.speed > 18 && kart.grounded;
-
-  // Smart item decision guided by Gemini itemAggression
-  const agg = kart.aiStrategy?.itemAggression ?? (difficulty === 'hard' ? 0.92 : difficulty === 'normal' ? 0.68 : 0.35);
-  let itemJustPressed = false;
-  if (kart.itemSlot1 && kart.rouletteTimer <= 0) {
-    if (kart.itemSlot1 === 'golden_mushroom') {
-      // Rapid-tap golden mushroom on straights!
-      const isStraight = Math.abs(diff) < 0.25;
-      if ((kart.goldenMushroomTimer ?? 0) <= 0 || (isStraight && kart.boostTimer < 0.38)) {
-        itemJustPressed = true;
-      }
-    } else if (kart.itemSlot1 === 'blue_shell') {
-      // Hold blue shell while in 1st place; fire strategically when trailing!
-      if (kart.rank > 1 && Math.random() < 0.045 * agg + 0.015) {
-        itemJustPressed = true;
-      }
-    } else if (
-      kart.itemSlot1 === 'mushroom' ||
-      kart.itemSlot1 === 'triple_mushroom' ||
-      kart.itemSlot1 === 'star'
-    ) {
-      if (Math.random() < 0.06 * agg + 0.012 || (kart.offTrack && kart.itemSlot1 !== 'star')) {
-        itemJustPressed = true;
-      }
-    } else {
-      const hasAhead = allKarts.some(
-        (other) =>
-          other.id !== kart.id &&
-          !other.finished &&
-          other.trackProgress > kart.trackProgress &&
-          Math.hypot(other.x - kart.x, other.z - kart.z) < 38
-      );
-      if (hasAhead && (kart.itemSlot1 === 'red_shell' || kart.itemSlot1 === 'green_shell')) {
-        itemJustPressed = Math.random() < 0.28 * agg + 0.05;
-      } else if (kart.itemSlot1 === 'banana' && Math.random() < 0.025 * agg) {
-        itemJustPressed = true;
-      }
-    }
-  }
-
-  return {
-    forward: true,
-    backward: false,
-    left: diff > 0.075,
-    right: diff < -0.075,
-    drift: shouldDrift,
-    itemJustPressed,
-  };
+  return computeGeminiCpuInput(kart, track, difficulty, allKarts, dt, hazards);
 }
 
 /**

@@ -1,12 +1,13 @@
 import * as THREE from 'three';
 import { getChassis, getGlider, getTire } from './catalog';
-import { getCityPalette } from './cityPalettes';
+import { getCoursePalette } from './cityPalettes';
 import {
   minDistToTrackCenterline,
   RAMP_LENGTH,
   RAMP_SLOPE_DEG,
   RAMP_WIDTH_FACTOR,
 } from './geoEngine';
+import { getCourse } from './worlds';
 import {
   createAsphaltTextures,
   createBoostPadTexture,
@@ -27,6 +28,7 @@ import type {
   ChassisId,
   CityMeta,
   GliderId,
+  LandmarkKind,
   TimeOfDay,
   TireId,
 } from './types';
@@ -1272,8 +1274,15 @@ export function buildImperialPalaceModel(): THREE.Group {
   return g;
 }
 
-/** Build city-specific iconic landmark in the track center/backdrop */
-export function buildCityLandmark(city: CityMeta, centerX: number, centerZ: number, baseY: number): THREE.Group {
+/** Build course/city-specific iconic landmark in the track center/backdrop */
+export function buildCityLandmark(
+  city: CityMeta,
+  centerX: number,
+  centerZ: number,
+  baseY: number,
+  overrideKind?: LandmarkKind,
+  overrideAccent?: string
+): THREE.Group {
   const g = new THREE.Group();
   g.position.set(centerX, baseY, centerZ);
   const metalRed = new THREE.MeshStandardMaterial({ color: 0xe63946, roughness: 0.65, metalness: 0.15 });
@@ -1281,8 +1290,12 @@ export function buildCityLandmark(city: CityMeta, centerX: number, centerZ: numb
   const stoneMat = new THREE.MeshStandardMaterial({ color: 0xdcd2be, roughness: 0.88, metalness: 0.02 });
   const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.72, metalness: 0.05 });
   const glassMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.45, metalness: 0.15 });
+  const roofGreenMat = new THREE.MeshStandardMaterial({ color: 0x2f8f7b, roughness: 0.68, metalness: 0.15 });
+  const terracottaMat = new THREE.MeshStandardMaterial({ color: 0xc25b38, roughness: 0.85, metalness: 0.05 });
+  const kind = overrideKind ?? city.landmarkKind;
+  const accentHex = overrideAccent ?? city.accentColor;
 
-  switch (city.landmarkKind) {
+  switch (kind) {
     case 'tokyo_tower': {
       // Classic Red & White Tokyo Tower silhouette
       const legMat = metalRed;
@@ -1673,14 +1686,200 @@ export function buildCityLandmark(city: CityMeta, centerX: number, centerZ: numb
       g.add(peak, plinth, torso, arms, head);
       break;
     }
+    case 'osaka_castle': {
+      const moatWall = new THREE.Mesh(new THREE.CylinderGeometry(30, 34, 14, 4), stoneMat);
+      moatWall.rotation.y = Math.PI / 4;
+      moatWall.position.y = 7;
+      g.add(moatWall);
+      for (let i = 0; i < 4; i++) {
+        const w = 22 - i * 4.2;
+        const body = new THREE.Mesh(new THREE.BoxGeometry(w, 8.5, w), whiteMat);
+        body.position.y = 18 + i * 9.5;
+        const roof = new THREE.Mesh(new THREE.ConeGeometry(w * 0.9, 5.2, 4), roofGreenMat);
+        roof.rotation.y = Math.PI / 4;
+        roof.position.y = 23.5 + i * 9.5;
+        g.add(body, roof);
+      }
+      const shachi = new THREE.Mesh(new THREE.BoxGeometry(4.4, 3.2, 1.4), goldMat);
+      shachi.position.y = 56.5;
+      g.add(shachi);
+      break;
+    }
+    case 'harbour_bridge': {
+      const arch = new THREE.Mesh(new THREE.TorusGeometry(42, 2.8, 8, 28, Math.PI), glassMat);
+      arch.position.y = 16;
+      const deck = new THREE.Mesh(new THREE.BoxGeometry(92, 3.4, 12), stoneMat);
+      deck.position.y = 18;
+      for (const sx of [-42, 42]) {
+        const pylon = new THREE.Mesh(new THREE.BoxGeometry(8, 38, 14), stoneMat);
+        pylon.position.set(sx, 19, 0);
+        g.add(pylon);
+      }
+      g.add(arch, deck);
+      break;
+    }
+    case 'ferris_wheel': {
+      const wheelMat = new THREE.MeshStandardMaterial({
+        color: new THREE.Color(accentHex),
+        emissive: new THREE.Color(accentHex),
+        emissiveIntensity: 0.25,
+        roughness: 0.4,
+      });
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(28, 1.8, 8, 32), wheelMat);
+      rim.position.y = 36;
+      const inner = new THREE.Mesh(new THREE.TorusGeometry(16, 0.9, 6, 20), whiteMat);
+      inner.position.y = 36;
+      for (const sx of [-10, 10]) {
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 2.2, 42, 6), whiteMat);
+        leg.position.set(sx, 19, 0);
+        leg.rotation.z = sx > 0 ? 0.24 : -0.24;
+        g.add(leg);
+      }
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2;
+        const pod = new THREE.Mesh(new THREE.BoxGeometry(3.2, 3.2, 3.8), whiteMat);
+        pod.position.set(Math.cos(a) * 28, 36 + Math.sin(a) * 28, 0);
+        g.add(pod);
+      }
+      g.add(rim, inner);
+      break;
+    }
+    case 'mosque_dome': {
+      const base = new THREE.Mesh(new THREE.BoxGeometry(46, 16, 36), whiteMat);
+      base.position.y = 8;
+      const mainDome = new THREE.Mesh(new THREE.SphereGeometry(16, 18, 12, 0, Math.PI * 2, 0, Math.PI / 2), whiteMat);
+      mainDome.position.y = 16;
+      const finial = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.9, 10, 6), goldMat);
+      finial.position.y = 36;
+      g.add(base, mainDome, finial);
+      for (const [mx, mz] of [[-26, -18], [26, -18], [-26, 18], [26, 18]]) {
+        const minaret = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 2.4, 54, 10), whiteMat);
+        minaret.position.set(mx, 27, mz);
+        const cap = new THREE.Mesh(new THREE.ConeGeometry(2.2, 10, 10), goldMat);
+        cap.position.set(mx, 58, mz);
+        g.add(minaret, cap);
+      }
+      break;
+    }
+    case 'temple_spire': {
+      const terrace = new THREE.Mesh(new THREE.BoxGeometry(42, 12, 42), stoneMat);
+      terrace.position.y = 6;
+      const mid = new THREE.Mesh(new THREE.BoxGeometry(26, 12, 26), whiteMat);
+      mid.position.y = 18;
+      const prang = new THREE.Mesh(new THREE.ConeGeometry(10, 48, 8), goldMat);
+      prang.position.y = 46;
+      for (const [cx, cz] of [[-18, -18], [18, -18], [-18, 18], [18, 18]]) {
+        const sub = new THREE.Mesh(new THREE.ConeGeometry(4.2, 24, 8), stoneMat);
+        sub.position.set(cx, 24, cz);
+        g.add(sub);
+      }
+      g.add(terrace, mid, prang);
+      break;
+    }
+    case 'riviera_promenade': {
+      const hall = new THREE.Mesh(new THREE.BoxGeometry(44, 16, 20), whiteMat);
+      hall.position.y = 8;
+      const dome = new THREE.Mesh(new THREE.SphereGeometry(11, 14, 10, 0, Math.PI * 2, 0, Math.PI / 2), terracottaMat);
+      dome.position.y = 16;
+      for (const sx of [-18, 18]) {
+        const wingDome = new THREE.Mesh(new THREE.SphereGeometry(6.5, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), roofGreenMat);
+        wingDome.position.set(sx, 16, 0);
+        g.add(wingDome);
+      }
+      g.add(hall, dome);
+      break;
+    }
+    case 'castle_keep': {
+      const hill = new THREE.Mesh(new THREE.ConeGeometry(38, 22, 10), new THREE.MeshStandardMaterial({ color: 0x4b6b52, roughness: 0.92 }));
+      hill.position.y = 11;
+      const keep = new THREE.Mesh(new THREE.BoxGeometry(28, 28, 22), stoneMat);
+      keep.position.y = 32;
+      for (const [tx, tz] of [[-14, -10], [14, -10], [-14, 10], [14, 10]]) {
+        const turret = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 4.6, 36, 10), stoneMat);
+        turret.position.set(tx, 34, tz);
+        const cap = new THREE.Mesh(new THREE.ConeGeometry(5.0, 12, 10), new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.72 }));
+        cap.position.set(tx, 58, tz);
+        g.add(turret, cap);
+      }
+      g.add(hill, keep);
+      break;
+    }
+    case 'venice_bridge': {
+      const base = new THREE.Mesh(new THREE.BoxGeometry(64, 5, 18), stoneMat);
+      base.position.y = 2.5;
+      const arch = new THREE.Mesh(new THREE.TorusGeometry(22, 3.8, 8, 24, Math.PI), stoneMat);
+      arch.position.y = 4;
+      const gallery = new THREE.Mesh(new THREE.BoxGeometry(26, 10, 14), whiteMat);
+      gallery.position.y = 24;
+      const bell = new THREE.Mesh(new THREE.BoxGeometry(9, 52, 9), terracottaMat);
+      bell.position.set(34, 26, -12);
+      const spire = new THREE.Mesh(new THREE.ConeGeometry(6.5, 18, 4), goldMat);
+      spire.rotation.y = Math.PI / 4;
+      spire.position.set(34, 61, -12);
+      g.add(base, arch, gallery, bell, spire);
+      break;
+    }
+    case 'cathedral_dome': {
+      const nave = new THREE.Mesh(new THREE.BoxGeometry(46, 22, 30), whiteMat);
+      nave.position.y = 11;
+      const drum = new THREE.Mesh(new THREE.CylinderGeometry(14, 15, 18, 8), whiteMat);
+      drum.position.y = 28;
+      const dome = new THREE.Mesh(new THREE.SphereGeometry(14.5, 8, 10, 0, Math.PI * 2, 0, Math.PI / 2), terracottaMat);
+      dome.position.y = 37;
+      const lantern = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 3.6, 12, 8), whiteMat);
+      lantern.position.y = 55;
+      g.add(nave, drum, dome, lantern);
+      break;
+    }
+    case 'cn_tower': {
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 6.2, 78, 10), whiteMat);
+      shaft.position.y = 39;
+      const pod = new THREE.Mesh(new THREE.CylinderGeometry(10.5, 8.2, 8.5, 16), glassMat);
+      pod.position.y = 66;
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(9.6, 0.85, 6, 18), new THREE.MeshBasicMaterial({ color: new THREE.Color(accentHex) }));
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = 66;
+      const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 1.8, 34, 8), whiteMat);
+      spire.position.y = 92;
+      g.add(shaft, pod, ring, spire);
+      break;
+    }
+    case 'aztec_pyramid': {
+      const tiers = 5;
+      for (let i = 0; i < tiers; i++) {
+        const w = 54 - i * 8.5;
+        const step = new THREE.Mesh(new THREE.BoxGeometry(w, 9, w), stoneMat);
+        step.position.y = 4.5 + i * 9;
+        g.add(step);
+      }
+      const temple = new THREE.Mesh(new THREE.BoxGeometry(12, 10, 12), terracottaMat);
+      temple.position.y = 50;
+      const stair = new THREE.Mesh(new THREE.BoxGeometry(10, 48, 8), stoneMat);
+      stair.position.set(0, 22, 22);
+      stair.rotation.x = -0.56;
+      g.add(temple, stair);
+      break;
+    }
+    case 'table_mountain': {
+      const cliffMat = new THREE.MeshStandardMaterial({ color: 0x7a6f62, roughness: 0.94 });
+      const topMat = new THREE.MeshStandardMaterial({ color: 0x5c7f57, roughness: 0.92 });
+      const plateau = new THREE.Mesh(new THREE.CylinderGeometry(42, 54, 48, 12), cliffMat);
+      plateau.scale.set(1.55, 1, 0.72);
+      plateau.position.y = 24;
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(41, 42, 4, 12), topMat);
+      cap.scale.set(1.55, 1, 0.72);
+      cap.position.y = 49;
+      g.add(plateau, cap);
+      break;
+    }
     default: {
       const tower = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 11, 78, 8), glassMat);
       tower.position.y = 39;
       const pod = new THREE.Mesh(
         new THREE.SphereGeometry(9, 14, 10),
         new THREE.MeshStandardMaterial({
-          color: new THREE.Color(city.accentColor),
-          emissive: new THREE.Color(city.accentColor),
+          color: new THREE.Color(accentHex),
+          emissive: new THREE.Color(accentHex),
           emissiveIntensity: 0.22,
           roughness: 0.45,
         })
@@ -1724,7 +1923,8 @@ export function buildTrackWorldMesh(
 
   const n = track.points.length;
   const hw = track.roadHalfWidth;
-  const pal = getCityPalette(city.id);
+  const course = getCourse(track.courseId);
+  const pal = getCoursePalette(track.courseId);
 
   // Ground plane extended far beyond track to horizon fog (cozy semi-flat matte finish)
   const groundTex = createGroundTexture(pal.groundColor);
@@ -1852,7 +2052,7 @@ export function buildTrackWorldMesh(
     )
   );
 
-  // Guardrail posts & horizontal rail bars (clean semi-flat finish)
+  // Guardrail posts & horizontal rail bars placed cleanly OUTSIDE the curb outer edge (hw + 0.85)
   const postGeom = trackGeo(new THREE.BoxGeometry(0.18, 0.92, 0.18));
   const postMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.25, roughness: 0.65 }));
   const postStride = 3;
@@ -1860,6 +2060,7 @@ export function buildTrackWorldMesh(
   const postInst = new THREE.InstancedMesh(postGeom, postMat, totalPosts);
   const dummy = new THREE.Object3D();
   let pCursor = 0;
+  const railOffset = hw + 1.12;
   for (let i = 0; i < n; i += postStride) {
     const p = track.points[i];
     const norm = track.normals[i];
@@ -1867,7 +2068,7 @@ export function buildTrackWorldMesh(
     const yaw = Math.atan2(tan.x, tan.z);
     for (const side of [-1, 1]) {
       if (pCursor >= totalPosts) break;
-      dummy.position.set(p.x + norm.x * side * (hw + 0.92), p.y + 0.46, p.z + norm.z * side * (hw + 0.92));
+      dummy.position.set(p.x + norm.x * side * railOffset, p.y + 0.46, p.z + norm.z * side * railOffset);
       dummy.rotation.set(0, yaw, 0);
       dummy.updateMatrix();
       postInst.setMatrixAt(pCursor++, dummy.matrix);
@@ -1880,8 +2081,8 @@ export function buildTrackWorldMesh(
 
   const railMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: new THREE.Color(timeOfDay === 'night' ? city.accentColor : '#e2e8f0'),
-      emissive: new THREE.Color(timeOfDay === 'night' ? city.accentColor : '#000000'),
+      color: new THREE.Color(timeOfDay === 'night' ? pal.accentColor : '#e2e8f0'),
+      emissive: new THREE.Color(timeOfDay === 'night' ? pal.accentColor : '#000000'),
       emissiveIntensity: timeOfDay === 'night' ? 0.5 : 0,
       metalness: 0.15,
       roughness: 0.65,
@@ -1889,25 +2090,27 @@ export function buildTrackWorldMesh(
   );
   const trackCurve = new THREE.CatmullRomCurve3(
     track.points.map((p) => new THREE.Vector3(p.x, p.y, p.z)),
-    true
+    true,
+    'centripetal',
+    0.25
   );
 
   for (const side of [-1, 1]) {
     const railPts = track.points.map(
       (p, i) =>
         new THREE.Vector3(
-          p.x + track.normals[i].x * side * (hw + 0.94),
+          p.x + track.normals[i].x * side * (railOffset + 0.02),
           p.y + 0.7,
-          p.z + track.normals[i].z * side * (hw + 0.94)
+          p.z + track.normals[i].z * side * (railOffset + 0.02)
         )
     );
-    const rCurve = new THREE.CatmullRomCurve3(railPts, true, 'catmullrom', 0.35);
+    const rCurve = new THREE.CatmullRomCurve3(railPts, true, 'centripetal', 0.2);
     group.add(new THREE.Mesh(trackGeo(new THREE.TubeGeometry(rCurve, n * 2, 0.11, 5, true)), railMat));
   }
 
   // Curve warning arrow signs before sharp turns
-  const arrowTexL = createCurveArrowTexture('left', city.accentColor);
-  const arrowTexR = createCurveArrowTexture('right', city.accentColor);
+  const arrowTexL = createCurveArrowTexture('left', pal.accentColor);
+  const arrowTexR = createCurveArrowTexture('right', pal.accentColor);
   textures.push(arrowTexL, arrowTexR);
   const signGeo = trackGeo(new THREE.PlaneGeometry(3.4, 1.7));
   const matL = trackMat(new THREE.MeshBasicMaterial({ map: arrowTexL, side: THREE.DoubleSide }));
@@ -1954,19 +2157,19 @@ export function buildTrackWorldMesh(
   arch.rotation.y = yaw0;
   const pillarMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.35, roughness: 0.55 }));
   const pillarTrimMat = trackMat(new THREE.MeshStandardMaterial({
-    color: new THREE.Color(city.accentColor),
-    emissive: new THREE.Color(city.accentColor),
+    color: new THREE.Color(pal.accentColor),
+    emissive: new THREE.Color(pal.accentColor),
     emissiveIntensity: timeOfDay === 'night' ? 0.65 : 0.2,
     roughness: 0.35,
   }));
-  for (const sx of [-(hw + 1.4), hw + 1.4]) {
+  for (const sx of [-(hw + 1.45), hw + 1.45]) {
     const pil = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.95, 7.6, 0.95)), pillarMat);
     pil.position.set(sx, 3.8, 0);
     const trim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.18, 6.8, 1.02)), pillarTrimMat);
     trim.position.set(sx, 3.4, 0);
     arch.add(pil, trim);
   }
-  const bannerTex = createStartBannerTexture(city.nameEn, city.accentColor);
+  const bannerTex = createStartBannerTexture(course.cityNameEn, pal.accentColor);
   textures.push(bannerTex);
   const banner = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry((hw + 1.9) * 2, 2.2, 0.7)),
@@ -2092,7 +2295,7 @@ export function buildTrackWorldMesh(
     const key = `${kind}_${tint % 4}`;
     const hit = facadeCache.get(key);
     if (hit) return hit;
-    const tex = createFacadeTexture(city.archStyle, kind, timeOfDay, tint, pal.accentColor, pal);
+    const tex = createFacadeTexture(course.archStyle, kind, timeOfDay, tint, pal.accentColor, pal);
     textures.push(tex);
     const matParams: THREE.MeshStandardMaterialParameters = {
       color: timeOfDay === 'night' ? 0xffffff : 0xdce2e8,
@@ -2154,7 +2357,7 @@ export function buildTrackWorldMesh(
   const trunkGeo = trackGeo(new THREE.CylinderGeometry(0.28, 0.46, 3.6, 8));
   const trunkMat = trackMat(new THREE.MeshStandardMaterial({ color: new THREE.Color(pal.treeTrunkColor), roughness: 0.94 }));
   const canopyGeo = trackGeo(
-    city.treeStyle === 'conifer'
+    course.treeStyle === 'conifer'
       ? new THREE.ConeGeometry(2.15, 5.8, 8)
       : new THREE.SphereGeometry(1.85, 10, 8)
   );
@@ -2188,8 +2391,8 @@ export function buildTrackWorldMesh(
       trunks.setMatrixAt(tCursor, dummy.matrix);
 
       const useAlt = (tCursor + i) % 3 === 0;
-      const baseH = baseGroundY + (city.treeStyle === 'conifer' ? 4.3 : 3.9) * scale;
-      const offsets = city.treeStyle === 'conifer'
+      const baseH = baseGroundY + (course.treeStyle === 'conifer' ? 4.3 : 3.9) * scale;
+      const offsets = course.treeStyle === 'conifer'
         ? [[0, 0, 0, 1.05], [0, 1.7, 0, 0.76], [0, 3.0, 0, 0.52]]
         : [[0, 0.25, 0, 1.06], [1.1, -0.25, 0.5, 0.76], [-1.0, -0.15, -0.6, 0.8]];
       for (const [ox, oy, oz, sc] of offsets) {
@@ -2307,7 +2510,7 @@ export function buildTrackWorldMesh(
         lm.rotation.y = anc.rotationY;
         lm.scale.setScalar(anc.scale);
       } else {
-        lm = buildCityLandmark(city, anc.x, anc.z, anc.y);
+        lm = buildCityLandmark(city, anc.x, anc.z, anc.y, course.landmarkKind, pal.accentColor);
         lm.rotation.y = anc.rotationY;
         lm.scale.setScalar(anc.scale);
       }
@@ -2316,7 +2519,7 @@ export function buildTrackWorldMesh(
   } else {
     const cx = (track.bounds.minX + track.bounds.maxX) * 0.5;
     const cz = (track.bounds.minZ + track.bounds.maxZ) * 0.5;
-    group.add(buildCityLandmark(city, cx, cz, -0.35));
+    group.add(buildCityLandmark(city, cx, cz, -0.35, course.landmarkKind, pal.accentColor));
   }
 
   return {

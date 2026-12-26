@@ -60,6 +60,14 @@ function EmblemButton({
         }`}
       />
       <span
+        className="mt-1 flex w-8 h-1 rounded-full overflow-hidden shadow-sm border border-black/25"
+        aria-hidden="true"
+      >
+        <span className="flex-1" style={{ backgroundColor: city.flagColors[0] }} />
+        <span className="flex-1" style={{ backgroundColor: city.flagColors[1] }} />
+        <span className="flex-1" style={{ backgroundColor: city.flagColors[2] }} />
+      </span>
+      <span
         className={`mt-1 text-[11px] font-black leading-none whitespace-nowrap px-1.5 py-0.5 rounded ${
           selected ? 'bg-slate-950 text-amber-300' : 'text-slate-950'
         }`}
@@ -97,17 +105,9 @@ function CoursePreviewCanvas({
     let frame = 0;
     const outW = 660;
     const outH = 336;
-    canvas.width = outW;
-    canvas.height = outH;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
     const draw = () => {
       const t = frame * 0.035;
-      ctx.save();
-      ctx.setTransform(outW / 440, 0, 0, outH / 224, 0, 0);
-      drawCourseLandmarkPreview(ctx, city, course, timeOfDay, t);
-      ctx.restore();
+      drawCourseLandmarkPreview(canvas, city, course, timeOfDay, t);
       frame++;
       if (selected) {
         raf = requestAnimationFrame(draw);
@@ -125,11 +125,11 @@ function CoursePreviewCanvas({
 function DioramaMapCanvas({
   city,
   courses,
-  selectedCourseId,
+  selectedCourse,
 }: {
   city: CityMeta;
   courses: CourseDef[];
-  selectedCourseId: CourseId;
+  selectedCourse: CourseDef;
 }) {
   const ref = useRef<HTMLCanvasElement | null>(null);
 
@@ -143,19 +143,24 @@ function DioramaMapCanvas({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const isDesert = city.treeStyle === 'desert';
-    const isAlpine = city.id === 'zurich' || city.id === 'vancouver';
+    const isDesert = selectedCourse.treeStyle === 'desert';
+    const isAlpine =
+      selectedCourse.treeStyle === 'conifer' ||
+      selectedCourse.id === 'ch_zurich' ||
+      selectedCourse.id === 'ca_vancouver';
+    const theme = selectedCourse.theme;
+    const selectedCourseId = selectedCourse.id;
     let raf = 0;
     let tick = 0;
 
     const draw = () => {
       tick++;
 
-      // Rich Turquoise Ocean Backdrop
+      // Theme-driven Ocean / Coastal Backdrop
       const seaGrad = ctx.createLinearGradient(0, 0, 0, h);
-      seaGrad.addColorStop(0, '#0ea5e9');
+      seaGrad.addColorStop(0, theme.waterColor || '#0ea5e9');
       seaGrad.addColorStop(0.55, '#0284c7');
-      seaGrad.addColorStop(1, '#0369a1');
+      seaGrad.addColorStop(1, '#0c4a6e');
       ctx.fillStyle = seaGrad;
       ctx.fillRect(0, 0, w, h);
 
@@ -191,21 +196,21 @@ function DioramaMapCanvas({
       ctx.fillStyle = '#fde68a';
       ctx.fill();
 
-      // Main Lush Terrain Surface
+      // Main Lush Terrain Surface tinted by selected city theme
       drawContinentPath(0, 0);
       const landGrad = ctx.createLinearGradient(0, 110, 0, 520);
       if (isDesert) {
-        landGrad.addColorStop(0, '#fcd34d');
-        landGrad.addColorStop(0.6, '#f59e0b');
-        landGrad.addColorStop(1, '#d97706');
+        landGrad.addColorStop(0, '#fde68a');
+        landGrad.addColorStop(0.55, theme.groundColor || '#f59e0b');
+        landGrad.addColorStop(1, '#b45309');
       } else if (isAlpine) {
-        landGrad.addColorStop(0, '#e2e8f0');
-        landGrad.addColorStop(0.45, '#86efac');
-        landGrad.addColorStop(1, '#22c55e');
+        landGrad.addColorStop(0, '#f1f5f9');
+        landGrad.addColorStop(0.45, theme.parkColor || '#86efac');
+        landGrad.addColorStop(1, '#15803d');
       } else {
-        landGrad.addColorStop(0, '#a3e635');
-        landGrad.addColorStop(0.5, '#4ade80');
-        landGrad.addColorStop(1, '#16a34a');
+        landGrad.addColorStop(0, theme.parkColor || '#a3e635');
+        landGrad.addColorStop(0.55, theme.groundColor || '#4ade80');
+        landGrad.addColorStop(1, '#166534');
       }
       ctx.fillStyle = landGrad;
       ctx.fill();
@@ -265,11 +270,13 @@ function DioramaMapCanvas({
         const tx = 180 + ((i * 137 + city.id.charCodeAt(0) * 19) % 920);
         const ty = 175 + ((i * 83 + city.id.charCodeAt(1) * 11) % 300);
         ctx.fillStyle =
-          city.treeStyle === 'sakura'
+          selectedCourse.treeStyle === 'sakura'
             ? '#f472b6'
             : isDesert
               ? '#65a30d'
-              : '#166534';
+              : selectedCourse.treeStyle === 'palm'
+                ? '#10b981'
+                : theme.treeCanopyColors[0] || '#166534';
         ctx.beginPath();
         ctx.arc(tx, ty, 9 + (i % 4) * 3, 0, Math.PI * 2);
         ctx.fill();
@@ -346,7 +353,7 @@ function DioramaMapCanvas({
         ctx.fill();
         ctx.stroke();
 
-        ctx.fillStyle = isSel ? '#ef4444' : city.accentColor;
+        ctx.fillStyle = isSel ? '#ef4444' : (cr?.theme.accentColor ?? theme.accentColor ?? city.accentColor);
         ctx.beginPath();
         ctx.ellipse(0, 0, isSel ? 16 : 11, isSel ? 7 : 5, 0, 0, Math.PI * 2);
         ctx.fill();
@@ -370,7 +377,7 @@ function DioramaMapCanvas({
 
     draw();
     return () => cancelAnimationFrame(raf);
-  }, [city, courses, selectedCourseId]);
+  }, [city, courses, selectedCourse]);
 
   return (
     <canvas
@@ -416,7 +423,7 @@ export function WorldMapSelect({
         <DioramaMapCanvas
           city={selectedCity}
           courses={cityCourses}
-          selectedCourseId={roomSettings.courseId}
+          selectedCourse={selectedCourse}
         />
 
         {/* Subtle Top-Edge Gradient Scrim for Crisp Header Contrast */}
@@ -435,11 +442,11 @@ export function WorldMapSelect({
               clipPath: 'polygon(1% 8%, 97% 0%, 100% 88%, 94% 96%, 4% 100%, 0% 80%)',
             }}
           >
-            <div className="font-display font-black italic text-2xl md:text-3xl tracking-wide leading-none drop-shadow">
-              {selectedCity.nameEn} RALLY
+            <div className="font-display font-black italic text-xl sm:text-2xl md:text-3xl tracking-wide leading-none drop-shadow">
+              {selectedCity.nameEn} CUP · {selectedCourse.cityNameEn}
             </div>
-            <div className="text-xs font-bold text-white/90 tracking-wider mt-0.5">
-              {selectedCity.flag} {selectedCity.nameJa}グランプリ · {selectedCourse.nameJa}
+            <div className="text-[11px] sm:text-xs font-bold text-white/90 tracking-wider mt-1">
+              {selectedCity.flag} {selectedCity.nameJa} · {selectedCourse.cityNameJa} / {selectedCourse.courseNameJa}
             </div>
           </div>
         </div>
@@ -476,7 +483,7 @@ export function WorldMapSelect({
 
         {/* Floating Rules Popover */}
         {rulesOpen && (
-          <div className="absolute top-16 right-5 z-30 w-72 rounded-2xl bg-slate-950/95 border-2 border-amber-300/70 p-4 shadow-2xl flex flex-col gap-3">
+          <div className="absolute top-16 right-5 z-30 w-72 max-h-[65dvh] overflow-y-auto gkw-scroll rounded-2xl bg-slate-950/95 border-2 border-amber-300/70 p-4 shadow-2xl flex flex-col gap-3">
             <div className="flex items-center justify-between">
               <span className="text-sm font-black text-amber-300">レース設定</span>
               <button
@@ -592,13 +599,13 @@ export function WorldMapSelect({
             >
               <div className={`flex flex-col items-center ${isSel ? 'gkw-bubble-float' : ''}`}>
               <div
-                className={`w-48 md:w-56 rounded-2xl overflow-hidden backdrop-blur-md transition-all duration-300 ${
+                className={`w-40 sm:w-48 md:w-56 rounded-2xl overflow-hidden backdrop-blur-md transition-all duration-300 ${
                   isSel
                     ? 'bg-slate-900/80 border-[1.5px] border-amber-300/95 shadow-[0_0_0_1px_rgba(253,224,71,0.4),0_0_32px_rgba(251,191,36,0.48),0_18px_36px_rgba(2,6,23,0.62)]'
                     : 'bg-slate-900/68 border border-white/45 group-hover:border-sky-300/85 shadow-[0_12px_28px_rgba(2,6,23,0.46),inset_0_1px_0_rgba(255,255,255,0.35)]'
                 }`}
               >
-                <div className="h-24 md:h-[116px] relative overflow-hidden">
+                <div className="h-20 sm:h-24 md:h-[116px] relative overflow-hidden">
                   <CoursePreviewCanvas
                     city={selectedCity}
                     course={cr}
@@ -620,27 +627,43 @@ export function WorldMapSelect({
                         : 'bg-slate-950/65 text-sky-200 border-white/25'
                     }`}
                   >
-                    COURSE {cr.slotNumber}
+                    {cr.cityNameJa}
                   </span>
                   <span className="absolute top-2 right-2 px-1.5 py-0.5 rounded-md backdrop-blur-md bg-slate-950/65 border border-white/20 text-yellow-300 text-[10px] font-bold">
                     {'★'.repeat(cr.difficultyStars)}
                   </span>
                 </div>
                 <div
-                  className={`px-3.5 py-2 text-left border-t backdrop-blur-md transition-colors ${
+                  className={`px-3.5 py-2.5 text-left border-t backdrop-blur-md transition-colors ${
                     isSel
                       ? 'bg-gradient-to-r from-amber-300/95 via-amber-200/95 to-yellow-200/95 text-slate-950 border-white/40'
-                      : 'bg-slate-950/72 text-white border-white/15 group-hover:bg-slate-900/80'
+                      : 'bg-slate-950/78 text-white border-white/15 group-hover:bg-slate-900/85'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <div className="text-xs font-black truncate">{cr.nameJa}</div>
-                    {isSel && (
-                      <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0 shadow-[0_0_8px_rgba(244,63,94,0.9)]" />
-                    )}
+                    <div className="text-xs font-black truncate">{cr.courseNameJa}</div>
+                    <div className="flex items-center gap-1 shrink-0" aria-label="コースカラーパレット">
+                      <span
+                        className="w-2.5 h-2.5 rounded-full border border-black/25"
+                        style={{ backgroundColor: cr.theme.skyDay }}
+                      />
+                      <span
+                        className="w-2.5 h-2.5 rounded-full border border-black/25"
+                        style={{ backgroundColor: cr.theme.accentColor }}
+                      />
+                      <span
+                        className="w-2.5 h-2.5 rounded-full border border-black/25"
+                        style={{ backgroundColor: cr.theme.roofColor }}
+                      />
+                    </div>
                   </div>
-                  <div className={`text-[10px] truncate mt-0.5 ${isSel ? 'text-slate-900/80 font-bold' : 'text-sky-100/80'}`}>
-                    {cr.subtitleJa}
+                  <div
+                    className={`text-[10px] truncate mt-1 flex items-center justify-between gap-1.5 ${
+                      isSel ? 'text-slate-900/85 font-bold' : 'text-sky-100/85'
+                    }`}
+                  >
+                    <span className="truncate">♪ {cr.bgmTheme.labelJa}</span>
+                    <span className="opacity-75 shrink-0">{cr.cityNameEn}</span>
                   </div>
                 </div>
               </div>

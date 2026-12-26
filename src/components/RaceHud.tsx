@@ -57,8 +57,9 @@ function formatRecTime(sec: number): string {
 
 const CAMERA_OPTIONS: Array<{ mode: CameraMode; label: string }> = [
   { mode: 'chase', label: '追従' },
+  { mode: 'dynamic', label: 'TV' },
   { mode: 'overhead', label: '俯瞰' },
-  { mode: 'dynamic', label: 'ダイナミック' },
+  { mode: 'front', label: '正面寄り' },
 ];
 
 export function RaceHud({
@@ -83,12 +84,23 @@ export function RaceHud({
   const [isPortrait, setIsPortrait] = useState(() =>
     typeof window !== 'undefined' ? window.innerHeight > window.innerWidth : false
   );
+  const [isCompactLandscape, setIsCompactLandscape] = useState(() =>
+    typeof window !== 'undefined'
+      ? window.innerWidth >= window.innerHeight &&
+        (window.innerHeight < 520 || 'ontouchstart' in window || navigator.maxTouchPoints > 0)
+      : false
+  );
 
   useEffect(() => {
     const syncOrientation = () => {
       const w = window.visualViewport?.width ?? window.innerWidth;
       const h = window.visualViewport?.height ?? window.innerHeight;
-      setIsPortrait(h > w);
+      const portrait = h > w;
+      const hasTouch =
+        typeof navigator !== 'undefined' &&
+        ('ontouchstart' in window || navigator.maxTouchPoints > 0);
+      setIsPortrait(portrait);
+      setIsCompactLandscape(!portrait && (h < 520 || hasTouch));
     };
     syncOrientation();
     window.addEventListener('resize', syncOrientation);
@@ -344,7 +356,7 @@ export function RaceHud({
                 </span>
               )}
             </div>
-            <div className="grid grid-cols-3 gap-1.5">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
               {CAMERA_OPTIONS.map((opt) => (
                 <button
                   key={opt.mode}
@@ -384,7 +396,9 @@ export function RaceHud({
           className={`flex absolute items-center justify-center rounded-xl p-1 ${
             isPortrait
               ? 'right-3.5 top-20'
-              : 'right-5 top-1/2 -translate-y-1/2'
+              : isCompactLandscape
+                ? 'right-4 top-16 scale-[0.72] origin-top-right'
+                : 'right-5 top-1/2 -translate-y-1/2'
           }`}
           style={{
             background: 'rgba(9, 15, 28, 0.72)',
@@ -464,22 +478,30 @@ export function RaceHud({
         </div>
       )}
 
-      {/* Post-Finish Waiting For All Finishers Banner */}
+      {/* Post-Finish Subtle Bottom-Right Waiting Notice (directly above LAP/COINS panel) */}
       {hud.waitingForFinishers && (
-        <div className="absolute top-20 sm:top-24 left-1/2 -translate-x-1/2 pointer-events-none w-[calc(100%-2rem)] max-w-md">
-          <div className="px-5 py-3 rounded-2xl bg-slate-950/86 backdrop-blur-md border border-emerald-300/45 shadow-2xl text-center flex flex-col gap-0.5">
-            <div className="font-display font-black italic text-xl sm:text-2xl text-amber-300">
-              FINISH! ({hud.rank}{ordinalSuffix(hud.rank)})
+        <div
+          className={`absolute pointer-events-none z-30 ${
+            isPortrait
+              ? 'right-3.5 bottom-48 max-w-[16rem]'
+              : isCompactLandscape
+                ? 'right-4 bottom-24 max-w-[17rem]'
+                : 'right-7 bottom-28 max-w-[20rem]'
+          }`}
+        >
+          <div className="px-4 py-2.5 rounded-2xl bg-slate-950/88 backdrop-blur-md border border-emerald-300/45 shadow-xl flex flex-col gap-0.5 text-right">
+            <div className="text-xs sm:text-sm font-black text-amber-300 leading-tight">
+              FINISH! 他のレーサーを待機中...
             </div>
-            <div className="text-xs sm:text-sm font-bold text-white">
-              全員ゴール待機中… 残り {remainingRacers}台
+            <div className="text-[11px] font-bold text-slate-200 leading-tight">
+              {hud.rank}{ordinalSuffix(hud.rank)} · 残り {remainingRacers}台
               {hud.postFinishRemainingSec !== undefined && (
-                <span className="ml-2 font-mono-num text-sky-300">
+                <span className="ml-1.5 font-mono-num text-sky-300">
                   ({Math.max(0, Math.ceil(hud.postFinishRemainingSec))}s)
                 </span>
               )}
             </div>
-            <div className="text-[11px] font-bold text-emerald-300">
+            <div className="text-[10px] font-bold text-emerald-300">
               AI自動走行: {hud.autopilotLabel || '譲り巡航'}
             </div>
           </div>
@@ -506,7 +528,11 @@ export function RaceHud({
       {/* BOTTOM-LEFT: Bold Italic Rank Badge */}
       <div
         className={`absolute flex items-end gap-2.5 ${
-          isPortrait ? 'bottom-28 left-3.5' : 'bottom-6 left-7'
+          isPortrait
+            ? 'bottom-28 left-3.5'
+            : isCompactLandscape
+              ? 'bottom-[82px] left-4'
+              : 'bottom-6 left-7'
         }`}
       >
         <div
@@ -514,10 +540,18 @@ export function RaceHud({
           className="font-display font-black italic leading-none rank-pop flex items-baseline"
           style={{ color: rankGradientColor(hud.rank) }}
         >
-          <span className={`${isPortrait ? 'text-5xl' : 'text-7xl md:text-8xl'} rank-stroke`}>
+          <span
+            className={`${
+              isPortrait || isCompactLandscape ? 'text-5xl' : 'text-7xl md:text-8xl'
+            } rank-stroke`}
+          >
             {hud.rank}
           </span>
-          <span className={`${isPortrait ? 'text-2xl' : 'text-3xl md:text-4xl'} hud-text-stroke ml-0.5`}>
+          <span
+            className={`${
+              isPortrait || isCompactLandscape ? 'text-2xl' : 'text-3xl md:text-4xl'
+            } hud-text-stroke ml-0.5`}
+          >
             {ordinalSuffix(hud.rank)}
           </span>
         </div>
@@ -544,7 +578,9 @@ export function RaceHud({
         className={`absolute rounded-2xl flex items-center border border-white/20 shadow-[0_10px_28px_rgba(0,0,0,0.45)] ${
           isPortrait
             ? 'bottom-28 right-3.5 px-4 py-2.5 gap-4'
-            : 'bottom-6 right-7 px-7 py-4 gap-7'
+            : isCompactLandscape
+              ? 'bottom-[82px] right-4 px-4 py-2 gap-4'
+              : 'bottom-6 right-7 px-7 py-4 gap-7'
         }`}
         style={{ background: 'rgba(10, 16, 30, 0.84)' }}
       >
@@ -558,12 +594,12 @@ export function RaceHud({
           </div>
           <div
             className={`font-display font-black leading-none font-mono-num ${
-              isPortrait ? 'text-2xl' : 'text-3xl md:text-4xl'
+              isPortrait || isCompactLandscape ? 'text-2xl' : 'text-3xl md:text-4xl'
             } ${isFinalLap ? 'text-rose-400 final-lap-pulse' : 'text-white'}`}
           >
             {hud.lap}
             <span
-              className={`${isPortrait ? 'text-sm' : 'text-lg md:text-xl'} ${
+              className={`${isPortrait || isCompactLandscape ? 'text-sm' : 'text-lg md:text-xl'} ${
                 isFinalLap ? 'text-rose-300/80' : 'text-slate-400'
               }`}
             >
@@ -572,7 +608,7 @@ export function RaceHud({
           </div>
         </div>
 
-        <div className={`${isPortrait ? 'h-8' : 'h-11'} w-px bg-white/20`} />
+        <div className={`${isPortrait || isCompactLandscape ? 'h-8' : 'h-11'} w-px bg-white/20`} />
 
         <div className="text-center">
           <div className="text-[10px] sm:text-[11px] font-black text-amber-300 tracking-widest leading-none mb-1">
@@ -580,22 +616,24 @@ export function RaceHud({
           </div>
           <div
             className={`font-mono-num font-black leading-none text-amber-400 ${
-              isPortrait ? 'text-2xl' : 'text-3xl md:text-4xl'
+              isPortrait || isCompactLandscape ? 'text-2xl' : 'text-3xl md:text-4xl'
             }`}
           >
             {String(hud.coins).padStart(2, '0')}
-            <span className={`${isPortrait ? 'text-sm' : 'text-lg md:text-xl'} text-amber-200/70`}>
+            <span className={`${isPortrait || isCompactLandscape ? 'text-sm' : 'text-lg md:text-xl'} text-amber-200/70`}>
               /10
             </span>
           </div>
         </div>
       </div>
 
-      {/* Touch Controls for Portrait / Narrow Mobile Screens */}
+      {/* Touch Controls for Mobile Portrait & Compact Landscape Screens */}
       <div
         className={`${
-          isPortrait ? 'flex' : 'sm:hidden flex'
-        } fixed bottom-4 left-3.5 right-3.5 items-end justify-between pointer-events-none`}
+          isPortrait || isCompactLandscape ? 'flex' : 'sm:hidden flex'
+        } fixed ${
+          isCompactLandscape ? 'bottom-3 left-3.5 right-3.5' : 'bottom-4 left-3.5 right-3.5'
+        } items-end justify-between pointer-events-none`}
       >
         <div className="flex gap-2.5 pointer-events-auto">
           <button

@@ -179,7 +179,7 @@ async function startServer() {
     }
 
     const promptPayload = {
-      courseId: body.courseId ?? 'tokyo_avenue',
+      courseId: body.courseId ?? 'jp_tokyo',
       courseName: body.courseName ?? 'GEO KART WORLD',
       difficulty,
       totalLaps: body.totalLaps ?? 3,

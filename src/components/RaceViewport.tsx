@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { soundEngine } from '../game/audio';
-import { getCityPalette } from '../game/cityPalettes';
+import { getCoursePalette } from '../game/cityPalettes';
 import { sampleNearestTrackPoint } from '../game/geoEngine';
 import {
   buildKartMesh,
@@ -27,9 +27,9 @@ import {
   updateRaceRankings,
 } from '../game/physics';
 import { RaceVideoRecorder, type RecordedHighlightClip } from '../game/recorder';
-import { getCity, getCourse } from '../game/worlds';
+import { RaceReplayBuffer, sampleReplayFrame, type ReplayRecording } from '../game/replay';
+import { getCity } from '../game/worlds';
 import type {
-  AiStrategyHint,
   BuiltTrackData,
   CameraMode,
   GameSettings,
@@ -70,9 +70,14 @@ interface RaceViewportProps {
     itemJustPressed: boolean;
   }>;
   onHudUpdate: (hud: RaceHudState) => void;
-  onRaceFinish: (results: RaceResultEntry[]) => void;
+  onRaceFinish: (results: RaceResultEntry[], replay: ReplayRecording) => void;
   onSendNet: (msg: NetMessage) => void;
   registerNetHandler: (fn: (msg: NetMessage) => void) => void;
+  replayRecording?: ReplayRecording | null;
+  replayActive?: boolean;
+  replayExportToken?: number;
+  onReplayExportDone?: (clip: RecordedHighlightClip) => void;
+  onReplayExportError?: (msg: string) => void;
 }
 
 const POST_FINISH_WAIT_MAX_SEC = 25.0;
@@ -96,6 +101,11 @@ export function RaceViewport({
   onRaceFinish,
   onSendNet,
   registerNetHandler,
+  replayRecording = null,
+  replayActive = false,
+  replayExportToken = 0,
+  onReplayExportDone,
+  onReplayExportError,
 }: RaceViewportProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const pausedRef = useRef(paused);
@@ -112,13 +122,22 @@ export function RaceViewport({
   onFinishRef.current = onRaceFinish;
   const onSendNetRef = useRef(onSendNet);
   onSendNetRef.current = onSendNet;
+  const replayDataRef = useRef<ReplayRecording | null>(replayRecording);
+  replayDataRef.current = replayRecording;
+  const replayActiveRef = useRef(replayActive);
+  replayActiveRef.current = replayActive;
+  const replayExportTokenRef = useRef(replayExportToken);
+  replayExportTokenRef.current = replayExportToken;
+  const onReplayExportDoneRef = useRef(onReplayExportDone);
+  onReplayExportDoneRef.current = onReplayExportDone;
+  const onReplayExportErrorRef = useRef(onReplayExportError);
+  onReplayExportErrorRef.current = onReplayExportError;
 
   useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
 
     const city = getCity(track.cityId);
-    const course = getCourse(track.courseId);
     soundEngine.setRegion(city.region);
     soundEngine.setCourseId(track.courseId);
 
@@ -139,7 +158,7 @@ export function RaceViewport({
       return { w, h, aspect: w / h, isPortrait: h > w };
     };
 
-    const cityPalette = getCityPalette(city.id);
+    const cityPalette = getCoursePalette(track.courseId);
     const scene = new THREE.Scene();
     const skyColor =
       tod === 'night'
@@ -245,6 +264,28 @@ export function RaceViewport({
       scene.add(rig.root);
       kartRigs.set(k.id, rig);
     }
+
+    // Crisp white 3D slipstream wind-streak lines ahead of the focused kart
+    const slipGroup = new THREE.Group();
+    const slipMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.72,
+    });
+    const slipGeo = new THREE.CylinderGeometry(0.035, 0.015, 2.8, 5);
+    slipGeo.rotateX(Math.PI / 2);
+    const slipStreaks: Array<{ mesh: THREE.Mesh; baseX: number; baseY: number; phase: number }> = [];
+    for (let i = 0; i < 10; i++) {
+      const mesh = new THREE.Mesh(slipGeo, slipMat);
+      const side = i % 2 === 0 ? -1 : 1;
+      const baseX = side * (1.2 + (i % 5) * 0.48);
+      const baseY = 0.55 + ((i * 0.37) % 1.45);
+      mesh.position.set(baseX, baseY, 4 + i * 0.7);
+      slipGroup.add(mesh);
+      slipStreaks.push({ mesh, baseX, baseY, phase: i * 0.65 });
+    }
+    slipGroup.visible = false;
+    scene.add(slipGroup);
 
     const boxMeshes = new Map<string, THREE.Group>();
     for (const b of boxes) {
@@ -364,113 +405,12 @@ export function RaceViewport({
       }
     });
 
-    // Periodic non-blocking Gemini AI strategy polling (CPUs + post-finish Autopilot!)
-    let aiAbort: AbortController | null = null;
-    let lastAiPollMs = 0;
-    const pollGeminiStrategies = () => {
-      if (isSoftwareGl || disposed || pausedRef.current) return;
-      const targets = karts.filter((k) => k.isCpu || (k.isLocal && k.finished));
-      if (targets.length === 0) return;
-
-      const payload = {
-        courseId: track.courseId,
-        courseName: `${city.nameJa} ${course.nameJa}`,
-        difficulty: roomSettings.cpuDifficulty,
-        totalLaps: roomSettings.laps,
-        cpus: targets.slice(0, 7).map((k) => {
-          const selfN = sampleNearestTrackPoint(track, k.x, k.z, k.waypointIdx);
-          const aheadHaz = hazards
-            .filter((h) => {
-              const d = Math.hypot(h.x - k.x, h.z - k.z);
-              return d < 28;
-            })
-            .slice(0, 4)
-            .map((h) => {
-              const nh = sampleNearestTrackPoint(track, h.x, h.z, k.waypointIdx);
-              return {
-                kind: h.type,
-                distAhead: Math.round(Math.hypot(h.x - k.x, h.z - k.z)),
-                lateralOffset: Number(nh.signedOffset.toFixed(1)),
-                radius: 2.0,
-              };
-            });
-
-          let trailingLateral: number | null = null;
-          let minBehind = Infinity;
-          let minAhead = Infinity;
-          for (const o of karts) {
-            if (o.id === k.id || o.finished) continue;
-            const d = Math.hypot(o.x - k.x, o.z - k.z);
-            if (o.trackProgress > k.trackProgress && d < minAhead) minAhead = d;
-            if (o.trackProgress < k.trackProgress && d < minBehind) {
-              minBehind = d;
-              if (d < 42) {
-                trailingLateral = Number(
-                  sampleNearestTrackPoint(track, o.x, o.z, o.waypointIdx).signedOffset.toFixed(1)
-                );
-              }
-            }
-          }
-
-          const safeLane =
-            k.finished && trailingLateral !== null
-              ? trailingLateral >= 0
-                ? -6.5
-                : 6.5
-              : aheadHaz.length > 0
-                ? aheadHaz[0].lateralOffset >= 0
-                  ? -5.5
-                  : 5.5
-                : Number(selfN.signedOffset.toFixed(1));
-
-          return {
-            id: k.id,
-            name: k.name,
-            rank: k.rank,
-            lap: k.lap,
-            progressPct: Math.round((k.trackProgress / Math.max(1, roomSettings.laps)) * 100),
-            speed: Math.round(k.speed),
-            maxSpeed: 42,
-            heldItem: k.itemSlot1,
-            nearestGapDist: 999,
-            aheadRivalDist: Number.isFinite(minAhead) ? Math.round(minAhead) : 999,
-            behindRivalDist: Number.isFinite(minBehind) ? Math.round(minBehind) : 999,
-            aheadObstacles: aheadHaz,
-            recommendedSafeLaneBias: safeLane,
-            autopilot: k.finished,
-            trailingRivalLateral: trailingLateral,
-          };
-        }),
-      };
-
-      aiAbort?.abort();
-      aiAbort = new AbortController();
-      fetch('/api/cpu-strategy', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-        signal: aiAbort.signal,
-      })
-        .then((res) => (res.ok ? res.json() : null))
-        .then((data: { strategies?: Array<AiStrategyHint & { id: string }> } | null) => {
-          if (!data || !Array.isArray(data.strategies) || disposed) return;
-          for (const st of data.strategies) {
-            const k = karts.find((x) => x.id === st.id);
-            if (k) {
-              k.aiStrategy = {
-                lookAheadSteps: st.lookAheadSteps,
-                laneBias: st.laneBias,
-                itemAggression: st.itemAggression,
-                gapJumpConfidence: st.gapJumpConfidence,
-                tacticLabel: st.tacticLabel,
-              };
-            }
-          }
-        })
-        .catch(() => {
-          // Silent local fallback when offline or aborted
-        });
-    };
+    // Lightweight in-memory highlight replay buffer (~18Hz, capped at 95s)
+    const replayBuffer = new RaceReplayBuffer(track.courseId);
+    let replayTimeSec = 0;
+    let lastHandledExportToken = 0;
+    let exportInFlight = false;
+    const replayRecorder = new RaceVideoRecorder();
 
     // Countdown & finish-wait state
     let countdownTimer = 3.0;
@@ -533,7 +473,7 @@ export function RaceViewport({
           tireId: r.tireId,
           gliderId: r.gliderId,
         }));
-      onFinishRef.current(results);
+      onFinishRef.current(results, replayBuffer.exportRecording());
     };
 
     function afterDraw(cb: () => void) {
@@ -557,6 +497,120 @@ export function RaceViewport({
       const rawDt = clock.getDelta();
       const dt = Math.min(rawDt, 0.05);
       const tNow = clock.elapsedTime;
+
+      // Post-race Highlight Replay & Audio-Synced Video Export Mode
+      if (replayDataRef.current && (replayActiveRef.current || replayExportTokenRef.current !== lastHandledExportToken)) {
+        const rec = replayDataRef.current;
+        if (replayExportTokenRef.current !== lastHandledExportToken && !exportInFlight) {
+          lastHandledExportToken = replayExportTokenRef.current;
+          exportInFlight = true;
+          replayTimeSec = 0;
+          try {
+            soundEngine.unlock();
+            soundEngine.setBgmMode('race');
+            replayRecorder.start({
+              canvas: renderer.domElement,
+              audioStream: soundEngine.getAudioStream(),
+              fps: 30,
+              videoBitsPerSecond: 2_400_000,
+              audioBitsPerSecond: 128_000,
+            });
+          } catch (err) {
+            exportInFlight = false;
+            onReplayExportErrorRef.current?.(
+              err instanceof Error ? err.message : 'ハイライト動画の書き出しを開始できませんでした。'
+            );
+          }
+        }
+
+        const sample = sampleReplayFrame(rec, replayTimeSec);
+        for (const sk of sample) {
+          const targetKart = karts.find((x) => x.id === sk.id);
+          if (targetKart) {
+            targetKart.x = sk.x;
+            targetKart.y = sk.y;
+            targetKart.z = sk.z;
+            targetKart.heading = sk.heading;
+            targetKart.speed = sk.speed;
+            targetKart.steerAngle = sk.steerAngle;
+            targetKart.driftTier = sk.driftTier;
+            targetKart.boostTimer = sk.boostActive ? 0.5 : 0;
+            targetKart.starTimer = sk.starActive ? 0.5 : 0;
+            targetKart.spinTimer = sk.spinActive ? 0.5 : 0;
+            targetKart.slipstreamActive = sk.slipstreamActive;
+            targetKart.rank = sk.rank;
+          }
+          const rig = kartRigs.get(sk.id);
+          if (rig) {
+            rig.root.position.set(sk.x, sk.y, sk.z);
+            rig.root.rotation.y = sk.heading + (sk.spinActive ? tNow * 14 : 0);
+            rig.exhaustFlames.forEach((f) => {
+              f.visible = sk.boostActive || sk.starActive || sk.slipstreamActive;
+            });
+            rig.starHalo.visible = sk.starActive;
+            rig.driftSparks.visible = sk.driftTier > 0;
+          }
+        }
+
+        const focusKart = karts.find((k) => k.id === spectateIdRef.current) ?? localKart;
+        const vp = getViewportSize();
+        const mode = cameraModeRef.current;
+        if (mode === 'front') {
+          _camPos.set(
+            focusKart.x + Math.sin(focusKart.heading) * (vp.isPortrait ? 11.5 : 9.4),
+            focusKart.y + (vp.isPortrait ? 4.2 : 3.2),
+            focusKart.z + Math.cos(focusKart.heading) * (vp.isPortrait ? 11.5 : 9.4)
+          );
+          _camTarget.set(focusKart.x, focusKart.y + 1.25, focusKart.z);
+        } else if (mode === 'overhead') {
+          _camPos.set(
+            focusKart.x - Math.sin(focusKart.heading) * 14,
+            focusKart.y + 32,
+            focusKart.z - Math.cos(focusKart.heading) * 14
+          );
+          _camTarget.set(focusKart.x, focusKart.y + 0.8, focusKart.z);
+        } else if (mode === 'dynamic') {
+          const sw = focusKart.heading + Math.sin(replayTimeSec * 0.65) * 0.9;
+          _camPos.set(focusKart.x - Math.sin(sw) * 14, focusKart.y + 6.4, focusKart.z - Math.cos(sw) * 14);
+          _camTarget.set(focusKart.x, focusKart.y + 1.2, focusKart.z);
+        } else {
+          _camPos.set(
+            focusKart.x - Math.sin(focusKart.heading) * 11.8,
+            focusKart.y + 5.5,
+            focusKart.z - Math.cos(focusKart.heading) * 11.8
+          );
+          _camTarget.set(
+            focusKart.x + Math.sin(focusKart.heading) * 7,
+            focusKart.y + 1.2,
+            focusKart.z + Math.cos(focusKart.heading) * 7
+          );
+        }
+        camera.position.lerp(_camPos, 1 - Math.exp(-9 * dt));
+        camera.lookAt(_camTarget);
+        camera.updateMatrixWorld();
+
+        replayTimeSec += dt;
+        const capDur = Math.max(0.5, Math.min(rec.durationSec, 24));
+        if (replayTimeSec >= capDur) {
+          if (exportInFlight) {
+            exportInFlight = false;
+            replayRecorder
+              .stop()
+              .then((clip) => onReplayExportDoneRef.current?.(clip))
+              .catch((err) =>
+                onReplayExportErrorRef.current?.(
+                  err instanceof Error ? err.message : '動画の保存に失敗しました。'
+                )
+              );
+            soundEngine.setBgmMode('results');
+          }
+          replayTimeSec = 0;
+        }
+        renderer.render(scene, camera);
+        if (isSoftwareGl) afterDraw(tick);
+        else frameId = requestAnimationFrame(tick);
+        return;
+      }
 
       if (!pausedRef.current) {
         const b = settingsRef.current.bindings;
@@ -629,12 +683,7 @@ export function RaceViewport({
 
           elapsedMs += dt * 1000;
           if (finalLapBannerTimer > 0) finalLapBannerTimer = Math.max(0, finalLapBannerTimer - dt);
-
-          // Poll Gemini strategies every 4.5s
-          if (performance.now() - lastAiPollMs > 4500) {
-            lastAiPollMs = performance.now();
-            pollGeminiStrategies();
-          }
+          replayBuffer.record(elapsedMs / 1000, karts);
 
           const simCallbacks = {
             onDriftBoost: (k: KartState, tier: 1 | 2 | 3) => {
@@ -970,6 +1019,19 @@ export function RaceViewport({
             focusKart.y + 1.3,
             focusKart.z + Math.cos(focusKart.heading) * 4.5
           );
+        } else if (mode === 'front') {
+          const dist = vp.isPortrait ? 11.4 : 9.2;
+          const camH = vp.isPortrait ? 4.2 : 3.1;
+          _camPos.set(
+            focusKart.x + Math.sin(focusKart.heading) * dist,
+            focusKart.y + camH,
+            focusKart.z + Math.cos(focusKart.heading) * dist
+          );
+          _camTarget.set(
+            focusKart.x,
+            focusKart.y + 1.25,
+            focusKart.z
+          );
         } else {
           const camDist = vp.isPortrait ? 14.2 : 11.4;
           const camH = vp.isPortrait ? 6.8 : 5.4;
@@ -987,6 +1049,17 @@ export function RaceViewport({
         camera.position.lerp(_camPos, 1 - Math.exp(-8.0 * dt));
         camera.lookAt(_camTarget);
         camera.updateMatrixWorld();
+
+        // Update 3D white slipstream wind-streak lines ahead of focused kart
+        slipGroup.visible = Boolean(focusKart.slipstreamActive);
+        if (slipGroup.visible) {
+          slipGroup.position.set(focusKart.x, focusKart.y, focusKart.z);
+          slipGroup.rotation.y = focusKart.heading;
+          for (const st of slipStreaks) {
+            const prog = ((tNow * 5.2 + st.phase) % 1);
+            st.mesh.position.set(st.baseX, st.baseY, 10.5 - prog * 12.0);
+          }
+        }
 
         // Network sync (~12Hz)
         if (performance.now() - lastNetPush > 80) {
@@ -1102,21 +1175,28 @@ export function RaceViewport({
     const onResize = () => {
       const vp = getViewportSize();
       camera.aspect = vp.aspect;
+      camera.fov = vp.isPortrait ? 60 : 48;
       camera.updateProjectionMatrix();
       renderer.setSize(vp.w, vp.h);
     };
+    const resizeObserver =
+      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(onResize) : null;
+    resizeObserver?.observe(container);
     window.addEventListener('resize', onResize);
     window.addEventListener('orientationchange', onResize);
     window.visualViewport?.addEventListener('resize', onResize);
 
     return () => {
       disposed = true;
-      aiAbort?.abort();
+      resizeObserver?.disconnect();
       recorder.dispose();
+      replayRecorder.dispose();
       recorderHandleRef.current = null;
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
       soundEngine.updateEngine(0, false, false, 0);
+      slipGeo.dispose();
+      slipMat.dispose();
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);

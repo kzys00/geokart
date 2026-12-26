@@ -440,7 +440,7 @@ async function fetchOverpassMapObjects(
  * cleanly in relation to the track loop with guaranteed road clearance!
  */
 function buildLandmarkAnchors(
-  city: CityMeta,
+  course: CourseDef,
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number },
   trackPts: GeoPoint[],
   normals: Array<{ x: number; z: number }>
@@ -501,7 +501,7 @@ function buildLandmarkAnchors(
     return { x: chosen.x, z: chosen.z, rotationY };
   };
 
-  if (city.id === 'tokyo') {
+  if (course.id === 'jp_tokyo') {
     // Showcase Tokyo's 3 signature icons along the sightseeing loop:
     // 1) Tokyo Tower looming prominently ahead/beside sector 1 (right after GO!)
     // 2) Imperial Palace alongside sector 2
@@ -695,19 +695,19 @@ function buildProceduralCityObjects(
   const parks: GeoParkArea[] = [];
 
   const tallCity =
-    city.archStyle === 'neon_glass' ||
-    city.archStyle === 'manhattan_grid' ||
-    city.archStyle === 'dubai_tower' ||
-    city.archStyle === 'asia_led' ||
-    city.archStyle === 'taipei_neon' ||
-    city.archStyle === 'futuristic_palm' ||
-    city.archStyle === 'pacific_glass';
+    course.archStyle === 'neon_glass' ||
+    course.archStyle === 'manhattan_grid' ||
+    course.archStyle === 'dubai_tower' ||
+    course.archStyle === 'asia_led' ||
+    course.archStyle === 'taipei_neon' ||
+    course.archStyle === 'futuristic_palm' ||
+    course.archStyle === 'pacific_glass';
 
   const historicLow =
-    city.archStyle === 'kyoto_machiya' ||
-    city.archStyle === 'canal_gable' ||
-    city.archStyle === 'roman_terracotta' ||
-    city.archStyle === 'sandstone_pyramid';
+    course.archStyle === 'kyoto_machiya' ||
+    course.archStyle === 'canal_gable' ||
+    course.archStyle === 'roman_terracotta' ||
+    course.archStyle === 'sandstone_pyramid';
 
   const n = pts.length;
   const bStride = Math.max(6, Math.floor(n / 44)); // Cleaner, less cluttered architectural rhythm
@@ -818,11 +818,14 @@ function buildProceduralCityObjects(
   // Water strip for waterfront / coastal / canal cities (safely pushed outside wide road!)
   if (
     course.variant === 'waterfront' ||
-    city.id === 'amsterdam' ||
-    city.id === 'singapore' ||
-    city.id === 'sydney' ||
-    city.id === 'rio' ||
-    city.id === 'miami'
+    course.id === 'nl_amsterdam' ||
+    course.id === 'sg_marina' ||
+    course.id === 'au_sydney' ||
+    course.id === 'br_rio' ||
+    course.id === 'us_miami' ||
+    course.id === 'it_venice' ||
+    course.id === 'fr_nice' ||
+    course.id === 'jp_osaka'
   ) {
     const waterLine: Array<{ x: number; z: number }> = [];
     for (let i = 0; i < n; i += 6) {
@@ -1048,16 +1051,142 @@ function buildSplineTrack(
 }
 
 /**
+ * Build a smooth, guaranteed non-crossing closed spline track directly from a course's local XZ fallbackLoop.
+ */
+function buildSplineFromLocalLoop(course: CourseDef): {
+  points: GeoPoint[];
+  tangents: Array<{ x: number; z: number }>;
+  normals: Array<{ x: number; z: number }>;
+  curvatures: number[];
+  totalLength: number;
+  bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
+} {
+  const loop = course.fallbackLoop;
+  const baseVectors = loop.map((p) => new THREE.Vector3(p.x, 0, p.z));
+  let curve = new THREE.CatmullRomCurve3(baseVectors, true, 'centripetal', 0.45);
+  let len = curve.getLength();
+  const targetMin = 1220;
+  const targetMax = 1860;
+  let scale = 1.0;
+  if (len > targetMax) scale = targetMax / len;
+  else if (len < targetMin) scale = targetMin / len;
+
+  if (Math.abs(scale - 1.0) > 0.02) {
+    curve = new THREE.CatmullRomCurve3(
+      baseVectors.map((v) => v.clone().multiplyScalar(scale)),
+      true,
+      'centripetal',
+      0.45
+    );
+    len = curve.getLength();
+  }
+
+  const numPts = 220;
+  const pts2d = curve.getSpacedPoints(numPts).slice(0, numPts);
+  const smoothed = pts2d.map((v) => ({ x: v.x, z: v.z }));
+  for (let pass = 0; pass < 5; pass++) {
+    const prevArr = smoothed.map((p) => ({ x: p.x, z: p.z }));
+    for (let i = 0; i < numPts; i++) {
+      const a = prevArr[(i - 1 + numPts) % numPts];
+      const b = prevArr[i];
+      const c = prevArr[(i + 1) % numPts];
+      smoothed[i].x = a.x * 0.2 + b.x * 0.6 + c.x * 0.2;
+      smoothed[i].z = a.z * 0.2 + b.z * 0.6 + c.z * 0.2;
+    }
+  }
+
+  // Pick straightest long segment for Start/Finish grid (never on a curve or overlapping rail!)
+  const tmpTan: Array<{ x: number; z: number }> = [];
+  for (let i = 0; i < numPts; i++) {
+    const prev = smoothed[(i - 1 + numPts) % numPts];
+    const next = smoothed[(i + 1) % numPts];
+    const dx = next.x - prev.x;
+    const dz = next.z - prev.z;
+    const d = Math.hypot(dx, dz) || 1;
+    tmpTan.push({ x: dx / d, z: dz / d });
+  }
+  let bestStartIdx = 0;
+  let bestBendScore = Infinity;
+  for (let i = 0; i < numPts; i++) {
+    let score = 0;
+    for (let d = -12; d <= 12; d++) {
+      const ta = tmpTan[(i + d - 2 + numPts * 2) % numPts];
+      const tb = tmpTan[(i + d + 2 + numPts * 2) % numPts];
+      score += Math.abs(Math.atan2(ta.x * tb.z - ta.z * tb.x, ta.x * tb.x + ta.z * tb.z));
+    }
+    if (score < bestBendScore) {
+      bestBendScore = score;
+      bestStartIdx = i;
+    }
+  }
+
+  const points: GeoPoint[] = [];
+  for (let i = 0; i < numPts; i++) {
+    const src = smoothed[(bestStartIdx + i) % numPts];
+    points.push({ x: src.x, y: 0, z: src.z });
+  }
+
+  const tangents: Array<{ x: number; z: number }> = [];
+  const normals: Array<{ x: number; z: number }> = [];
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (let i = 0; i < numPts; i++) {
+    const p = points[i];
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.z < minZ) minZ = p.z;
+    if (p.z > maxZ) maxZ = p.z;
+
+    const prev = points[(i - 1 + numPts) % numPts];
+    const next = points[(i + 1) % numPts];
+    const dx = next.x - prev.x;
+    const dz = next.z - prev.z;
+    const d = Math.hypot(dx, dz) || 1;
+    const tx = dx / d;
+    const tz = dz / d;
+    tangents.push({ x: tx, z: tz });
+    normals.push({ x: -tz, z: tx });
+  }
+
+  let smoothedLen = 0;
+  for (let i = 0; i < numPts; i++) {
+    const a = points[i];
+    const b = points[(i + 1) % numPts];
+    smoothedLen += Math.hypot(b.x - a.x, b.z - a.z);
+  }
+  const segLen = smoothedLen / numPts;
+  const curvatures: number[] = [];
+  for (let i = 0; i < numPts; i++) {
+    const tPrev = tangents[(i - 3 + numPts) % numPts];
+    const tNext = tangents[(i + 3) % numPts];
+    const cross = tPrev.x * tNext.z - tPrev.z * tNext.x;
+    const dot = tPrev.x * tNext.x + tPrev.z * tNext.z;
+    curvatures.push(Math.atan2(cross, dot) / Math.max(1, segLen * 6));
+  }
+
+  return {
+    points,
+    tangents,
+    normals,
+    curvatures,
+    totalLength: smoothedLen,
+    bounds: { minX, maxX, minZ, maxZ },
+  };
+}
+
+/**
  * Synchronous deterministic track builder for instant tests & preview without network.
  */
 export function buildFallbackTrackSync(courseId: BuiltTrackData['courseId']): BuiltTrackData {
   const course = getCourse(courseId);
   const city = getCity(course.cityId);
-  const spline = buildSplineTrack(course, city, course.waypoints, null, 'fallback', 'fallback');
+  const spline = buildSplineFromLocalLoop(course);
   const seed = hashString(course.id);
   const mapObjs = buildProceduralCityObjects(city, course, spline.points, spline.normals, seed);
   const n = spline.points.length;
-  const landmarkAnchors = buildLandmarkAnchors(city, spline.bounds, spline.points, spline.normals);
+  const landmarkAnchors = buildLandmarkAnchors(course, spline.bounds, spline.points, spline.normals);
   const sculptedBuildings = applyLandmarkSightlineClearance(mapObjs.buildings, spline.points, landmarkAnchors);
 
   return {
@@ -1126,17 +1255,20 @@ export async function loadCourseGeoData(
   const elevSamples = await fetchOpenMeteoElevation(rawLatLons);
   const elevSource: 'open-meteo' | 'fallback' = elevSamples ? 'open-meteo' : 'fallback';
 
-  let spline = buildSplineTrack(course, city, rawLatLons, elevSamples, roadSource, elevSource);
+  let spline =
+    roadSource === 'osrm'
+      ? buildSplineTrack(course, city, rawLatLons, elevSamples, roadSource, elevSource)
+      : buildSplineFromLocalLoop(course);
 
   // Strict Anti-Overlap / Anti-Self-Intersection Gate:
   // If OSRM produced U-turns, one-way double-backs, crossings, or overlapping curbs/guardrails,
-  // automatically switch to our clean non-intersecting real-coordinate city loop!
+  // automatically switch to our clean non-intersecting unique course fallbackLoop!
   if (roadSource === 'osrm') {
     const check = isTrackSelfSafe(spline.points, spline.curvatures, ROAD_HALF_WIDTH);
     if (!check.safe) {
       rawLatLons = course.waypoints;
       roadSource = 'fallback';
-      spline = buildSplineTrack(course, city, course.waypoints, null, 'fallback', elevSource);
+      spline = buildSplineFromLocalLoop(course);
     }
   }
 
@@ -1211,7 +1343,7 @@ export async function loadCourseGeoData(
   });
 
   const n = spline.points.length;
-  const landmarkAnchors = buildLandmarkAnchors(city, spline.bounds, spline.points, spline.normals);
+  const landmarkAnchors = buildLandmarkAnchors(course, spline.bounds, spline.points, spline.normals);
   const sculptedBuildings = applyLandmarkSightlineClearance(mapObjs.buildings, spline.points, landmarkAnchors);
   const built: BuiltTrackData = {
     courseId: course.id,
@@ -1237,7 +1369,7 @@ export async function loadCourseGeoData(
     stage: 'done',
     label: 'コース構築完了！',
     pct: 100,
-    detail: `${city.flag} ${city.nameJa} — ${course.nameJa}`,
+    detail: `${city.flag} ${city.nameJa} / ${course.cityNameJa} — ${course.courseNameJa}`,
   });
 
   return built;

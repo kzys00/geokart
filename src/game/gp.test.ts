@@ -40,12 +40,15 @@ test('GP_POINTS awards 15, 12, 10, 8, 6, 4, 2, 1 for ranks 1..8', () => {
   assert.equal(calculateGpPoints(0), 0);
 });
 
-test('getGpCourseSequence returns 3 courses in slot order for city', () => {
-  const seq = getGpCourseSequence('tokyo');
+test('getGpCourseSequence returns 3 distinct cities in slot order for country', () => {
+  const seq = getGpCourseSequence('jp');
   assert.equal(seq.length, 3);
-  assert.equal(seq[0], 'tokyo_avenue');
-  assert.equal(seq[1], 'tokyo_waterfront');
-  assert.equal(seq[2], 'tokyo_technical');
+  assert.equal(seq[0], 'jp_tokyo');
+  assert.equal(seq[1], 'jp_kyoto');
+  assert.equal(seq[2], 'jp_osaka');
+
+  const frSeq = getGpCourseSequence('fr');
+  assert.deepEqual(frSeq, ['fr_paris', 'fr_nice', 'fr_lyon']);
 });
 
 test('applyRaceToGpStandings accumulates points and breaks ties by total time', () => {

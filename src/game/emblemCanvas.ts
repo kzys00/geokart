@@ -96,7 +96,9 @@ function drawCityIcon(
     case 'eiffel_arc':
     case 'namsan_tower':
     case 'miami_tower':
-    case 'sagrada_spires': {
+    case 'sagrada_spires':
+    case 'cn_tower':
+    case 'temple_spire': {
       // Bold stylized spire / tower silhouette
       ctx.fillStyle = city.landmarkKind === 'tokyo_tower' ? '#ef4444' : fillAccent;
       ctx.beginPath();
@@ -118,9 +120,10 @@ function drawCityIcon(
       ctx.strokeRect(-7, -9, 14, 4);
       break;
     }
-    case 'torii_pagoda': {
-      // Bold Torii gate
-      ctx.fillStyle = '#ef233c';
+    case 'torii_pagoda':
+    case 'osaka_castle': {
+      // Bold Torii gate / castle keep
+      ctx.fillStyle = city.landmarkKind === 'osaka_castle' ? '#0f766e' : '#ef233c';
       ctx.fillRect(-13, -10, 5.5, 30);
       ctx.strokeRect(-13, -10, 5.5, 30);
       ctx.fillRect(7.5, -10, 5.5, 30);
@@ -137,7 +140,9 @@ function drawCityIcon(
       ctx.strokeRect(-17, -3, 34, 4.5);
       break;
     }
-    case 'pyramids': {
+    case 'pyramids':
+    case 'aztec_pyramid':
+    case 'table_mountain': {
       // Golden pyramids trio + sun
       ctx.fillStyle = '#fbbf24';
       ctx.beginPath();
@@ -163,11 +168,13 @@ function drawCityIcon(
       break;
     }
     case 'golden_gate':
+    case 'harbour_bridge':
+    case 'venice_bridge':
     case 'opera_house':
     case 'vancouver_sails': {
       // Bold sweeping arch / sails
       ctx.fillStyle = city.landmarkKind === 'golden_gate' ? '#ea580c' : '#ffffff';
-      if (city.landmarkKind === 'golden_gate') {
+      if (city.landmarkKind === 'golden_gate' || city.landmarkKind === 'harbour_bridge') {
         ctx.fillRect(-14, -18, 5, 36);
         ctx.strokeRect(-14, -18, 5, 36);
         ctx.fillRect(9, -18, 5, 36);
@@ -217,7 +224,12 @@ function drawCityIcon(
     case 'big_ben':
     case 'brandenburg':
     case 'colosseum':
-    case 'marina_ship': {
+    case 'marina_ship':
+    case 'castle_keep':
+    case 'cathedral_dome':
+    case 'mosque_dome':
+    case 'ferris_wheel':
+    case 'riviera_promenade': {
       // Regal Crown / Cup Crest
       ctx.fillStyle = '#fde047';
       ctx.beginPath();
@@ -381,11 +393,21 @@ export function drawCityCupEmblem(
     }
   }
 
-  // Crisp inner divider ring
+  // Crisp inner divider ring with subtle country flag color segments
+  const flagCols = city.flagColors ?? [city.accentColor, '#ffffff', city.accentColor];
+  for (let i = 0; i < 3; i++) {
+    const a0 = -Math.PI / 2 + (i * Math.PI * 2) / 3;
+    const a1 = -Math.PI / 2 + ((i + 1) * Math.PI * 2) / 3;
+    ctx.strokeStyle = flagCols[i] ?? city.accentColor;
+    ctx.lineWidth = 3.6;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 41.2, a0, a1);
+    ctx.stroke();
+  }
   ctx.strokeStyle = '#0f172a';
-  ctx.lineWidth = 2.8;
+  ctx.lineWidth = 2.0;
   ctx.beginPath();
-  ctx.arc(cx, cy, 42.4, 0, Math.PI * 2);
+  ctx.arc(cx, cy, 42.6, 0, Math.PI * 2);
   ctx.stroke();
 
   // Inner metallic/warm badge background

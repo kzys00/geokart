@@ -9,6 +9,8 @@ import {
 } from './geoEngine';
 import { COURSES } from './worlds';
 import { getCourseBgmSignature } from './audio';
+import { evaluateGeminiStrategy } from './geminiDriveAi';
+import { RaceReplayBuffer, sampleReplayFrame } from './replay';
 import {
   activateHeldItem,
   computeAutopilotInput,
@@ -39,7 +41,7 @@ function makePlayer(id: string, chassisId: PlayerLobbyInfo['chassisId'] = 'pipe'
 }
 
 test('kart accelerates smoothly toward 135-170 km/h range in ~3 seconds', () => {
-  const track = buildFallbackTrackSync('tokyo_avenue');
+  const track = buildFallbackTrackSync('jp_tokyo');
   const karts = createInitialKarts(track, [makePlayer('p1', 'hyper_f1')], 'p1');
   const k = karts[0];
 
@@ -60,7 +62,7 @@ test('kart accelerates smoothly toward 135-170 km/h range in ~3 seconds', () => 
 });
 
 test('3-tier drift charges blue -> orange -> purple and triggers boost on release', () => {
-  const track = buildFallbackTrackSync('paris_avenue');
+  const track = buildFallbackTrackSync('fr_paris');
   const karts = createInitialKarts(track, [makePlayer('p1')], 'p1');
   const k = karts[0];
   k.speed = 24;
@@ -92,7 +94,7 @@ test('3-tier drift charges blue -> orange -> purple and triggers boost on releas
 });
 
 test('guardrail collision keeps kart within track width and prevents clipping out', () => {
-  const track = buildFallbackTrackSync('sanfrancisco_technical');
+  const track = buildFallbackTrackSync('us_sanfrancisco');
   const karts = createInitialKarts(track, [makePlayer('p1')], 'p1');
   const k = karts[0];
   // Push far outside road
@@ -118,7 +120,7 @@ test('guardrail collision keeps kart within track width and prevents clipping ou
 });
 
 test('kart collision separates overlapping karts and ranks update by progress', () => {
-  const track = buildFallbackTrackSync('london_avenue');
+  const track = buildFallbackTrackSync('gb_london');
   const karts = createInitialKarts(track, [makePlayer('p1'), makePlayer('p2')], 'p1');
   karts[0].x = karts[1].x;
   karts[0].z = karts[1].z;
@@ -135,7 +137,7 @@ test('kart collision separates overlapping karts and ranks update by progress', 
 });
 
 test('courses are wide (>=20m), scaled longer, completely flat, and free of building road overlap', () => {
-  for (const cid of ['tokyo_avenue', 'sanfrancisco_technical', 'paris_waterfront', 'rio_avenue'] as const) {
+  for (const cid of ['jp_tokyo', 'us_sanfrancisco', 'fr_nice', 'br_rio'] as const) {
     const track = buildFallbackTrackSync(cid);
     assert.ok(track.roadHalfWidth >= 10, `${cid} roadHalfWidth should be >= 10m (got ${track.roadHalfWidth})`);
     assert.ok(track.totalLength >= 1100, `${cid} length should be scaled up >= 1100m (got ${track.totalLength})`);
@@ -167,7 +169,7 @@ test('evaluateRocketStart distinguishes turbo start, false-start stall, and norm
 });
 
 test('jump ramp climbs slope, launches normally without parachute, and triggers landing speed boost', () => {
-  const track = buildFallbackTrackSync('tokyo_avenue');
+  const track = buildFallbackTrackSync('jp_tokyo');
   const karts = createInitialKarts(track, [makePlayer('p1')], 'p1');
   const k = karts[0];
   const ri = track.rampIndices[0];
@@ -246,7 +248,7 @@ test('isTrackSelfSafe rejects a self-crossing figure-8 route', () => {
 });
 
 test('golden_mushroom grants repeated bursts while active and expires cleanly', () => {
-  const track = buildFallbackTrackSync('tokyo_avenue');
+  const track = buildFallbackTrackSync('jp_tokyo');
   const karts = createInitialKarts(track, [makePlayer('p1')], 'p1');
   const k = karts[0];
   k.itemSlot1 = 'golden_mushroom';
@@ -279,7 +281,7 @@ test('golden_mushroom grants repeated bursts while active and expires cleanly', 
 });
 
 test('blue_shell targets 1st place kart and causes heavy spin-out slowdown', () => {
-  const track = buildFallbackTrackSync('paris_avenue');
+  const track = buildFallbackTrackSync('fr_paris');
   const karts = createInitialKarts(track, [makePlayer('p1'), makePlayer('p2'), makePlayer('p3')], 'p1');
   const [shooter, mid, leader] = karts;
   const p0 = track.points[10];
@@ -317,7 +319,8 @@ test('blue_shell targets 1st place kart and causes heavy spin-out slowdown', () 
 });
 
 test('slipstream builds charge behind a rival and activates speed boost', () => {
-  const track = buildFallbackTrackSync('newyork_avenue');
+  assert.equal(SLIPSTREAM_CHARGE_THRESHOLD, 1.5);
+  const track = buildFallbackTrackSync('us_newyork');
   const karts = createInitialKarts(track, [makePlayer('p1'), makePlayer('p2')], 'p1');
   const [chaser, ahead] = karts;
   const p0 = track.points[20];
@@ -352,7 +355,7 @@ test('slipstream builds charge behind a rival and activates speed boost', () => 
 });
 
 test('computeAutopilotInput drives safely forward and yields laterally to trailing racer', () => {
-  const track = buildFallbackTrackSync('london_avenue');
+  const track = buildFallbackTrackSync('gb_london');
   const karts = createInitialKarts(track, [makePlayer('done'), makePlayer('behind')], 'done');
   const [done, behind] = karts;
   const p = track.points[30];
@@ -373,14 +376,40 @@ test('computeAutopilotInput drives safely forward and yields laterally to traili
   assert.ok(done.cpuLaneBias < 0, 'autopilot should shift to opposite lane away from trailing racer');
 });
 
-test('every course variant within a city has a distinct dedicated BGM signature', () => {
-  const s1 = getCourseBgmSignature('tokyo_avenue');
-  const s2 = getCourseBgmSignature('tokyo_waterfront');
-  const s3 = getCourseBgmSignature('tokyo_technical');
+test('every course variant within a country has a distinct dedicated BGM signature', () => {
+  const s1 = getCourseBgmSignature('jp_tokyo');
+  const s2 = getCourseBgmSignature('jp_kyoto');
+  const s3 = getCourseBgmSignature('jp_osaka');
   const keys = new Set([
-    `${s1.bpmDelta}:${s1.transposeSemis}:${s1.leadWave}:${s1.arpWave}`,
-    `${s2.bpmDelta}:${s2.transposeSemis}:${s2.leadWave}:${s2.arpWave}`,
-    `${s3.bpmDelta}:${s3.transposeSemis}:${s3.leadWave}:${s3.arpWave}`,
+    `${s1.bpmDelta}:${s1.transposeSemis}:${s1.leadWave}:${s1.arpWave}:${s1.flavorHint}`,
+    `${s2.bpmDelta}:${s2.transposeSemis}:${s2.leadWave}:${s2.arpWave}:${s2.flavorHint}`,
+    `${s3.bpmDelta}:${s3.transposeSemis}:${s3.leadWave}:${s3.arpWave}:${s3.flavorHint}`,
   ]);
-  assert.equal(keys.size, 3, 'all 3 Tokyo courses must have distinct BGM signatures');
+  assert.equal(keys.size, 3, 'all 3 Japan cities must have distinct BGM signatures');
+});
+
+test('Gemini-Drive AI evaluates local strategy without network calls', () => {
+  const track = buildFallbackTrackSync('jp_tokyo');
+  const karts = createInitialKarts(track, [makePlayer('ai1'), makePlayer('rival')], 'rival');
+  const hint = evaluateGeminiStrategy(karts[0], track, karts, 'hard');
+  assert.ok(hint.lookAheadSteps >= 5 && hint.lookAheadSteps <= 15);
+  assert.ok(hint.tacticLabel.length > 0);
+});
+
+test('RaceReplayBuffer records keyframes and interpolates smoothly for video export', () => {
+  const track = buildFallbackTrackSync('jp_tokyo');
+  const karts = createInitialKarts(track, [makePlayer('p1'), makePlayer('p2')], 'p1');
+  const buf = new RaceReplayBuffer('jp_tokyo');
+  buf.record(0, karts);
+  karts[0].x += 10;
+  karts[0].z += 4;
+  karts[0].heading = 0.4;
+  buf.record(0.2, karts);
+
+  const rec = buf.exportRecording();
+  assert.equal(rec.courseId, 'jp_tokyo');
+  assert.equal(rec.frames.length, 2);
+  const mid = sampleReplayFrame(rec, 0.1);
+  assert.equal(mid.length, 2);
+  assert.ok(Math.abs(mid[0].x - (karts[0].x - 5)) < 0.25);
 });

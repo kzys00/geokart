@@ -144,7 +144,7 @@ export class PeerRoomManager {
   private lastPongAt = 0;
   private players: PlayerLobbyInfo[] = [];
   private settings: RoomSettings = {
-    courseId: 'tokyo_avenue',
+    courseId: 'jp_tokyo',
     timeOfDay: 'day',
     laps: 3,
     cpuCount: 3,
@@ -215,7 +215,7 @@ export class PeerRoomManager {
     chassisId: ChassisId,
     tireId: TireId,
     gliderId: GliderId,
-    courseId: CourseId = 'tokyo_avenue',
+    courseId: CourseId = 'jp_tokyo',
     timeOfDay: TimeOfDay = 'day'
   ): Promise<string> {
     this.destroy();

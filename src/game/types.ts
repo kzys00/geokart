@@ -7,30 +7,30 @@ export type WorldRegion = 'all' | 'asia_me' | 'europe' | 'americas' | 'oceania_a
 export type TimeOfDay = 'day' | 'sunset' | 'night';
 
 export type CityId =
-  | 'tokyo'
-  | 'kyoto'
-  | 'seoul'
-  | 'taipei'
-  | 'singapore'
-  | 'dubai'
-  | 'paris'
-  | 'london'
-  | 'rome'
-  | 'barcelona'
-  | 'berlin'
-  | 'amsterdam'
-  | 'zurich'
-  | 'newyork'
-  | 'sanfrancisco'
-  | 'miami'
-  | 'vancouver'
-  | 'rio'
-  | 'sydney'
-  | 'cairo';
+  | 'jp'
+  | 'kr'
+  | 'tw'
+  | 'sg'
+  | 'ae'
+  | 'th'
+  | 'fr'
+  | 'gb'
+  | 'it'
+  | 'es'
+  | 'de'
+  | 'nl'
+  | 'ch'
+  | 'us'
+  | 'ca'
+  | 'br'
+  | 'mx'
+  | 'au'
+  | 'eg'
+  | 'za';
 
 export type CourseVariant = 'avenue' | 'waterfront' | 'technical';
 
-export type CourseId = `${CityId}_${CourseVariant}`;
+export type CourseId = `${CityId}_${string}`;
 
 export type ChassisId = 'pipe' | 'aero_gt' | 'street_b' | 'hyper_f1' | 'off_quad';
 
@@ -48,7 +48,7 @@ export type ItemType =
   | 'banana'
   | 'star';
 
-export type CameraMode = 'chase' | 'overhead' | 'dynamic';
+export type CameraMode = 'chase' | 'overhead' | 'dynamic' | 'front';
 
 export interface AiStrategyHint {
   lookAheadSteps: number;
@@ -84,6 +84,92 @@ export type CityArchStyle =
   | 'harbour_sail'
   | 'sandstone_pyramid';
 
+export type LandmarkKind =
+  | 'tokyo_tower'
+  | 'torii_pagoda'
+  | 'osaka_castle'
+  | 'namsan_tower'
+  | 'harbour_bridge'
+  | 'taipei_101'
+  | 'marina_ship'
+  | 'ferris_wheel'
+  | 'burj_spire'
+  | 'mosque_dome'
+  | 'temple_spire'
+  | 'eiffel_arc'
+  | 'riviera_promenade'
+  | 'big_ben'
+  | 'castle_keep'
+  | 'colosseum'
+  | 'venice_bridge'
+  | 'cathedral_dome'
+  | 'sagrada_spires'
+  | 'brandenburg'
+  | 'windmill_gable'
+  | 'alpine_peaks'
+  | 'empire_grid'
+  | 'golden_gate'
+  | 'miami_tower'
+  | 'vancouver_sails'
+  | 'cn_tower'
+  | 'christ_ridge'
+  | 'aztec_pyramid'
+  | 'opera_house'
+  | 'pyramids'
+  | 'table_mountain';
+
+export type BgmFlavor =
+  | 'citypop'
+  | 'koto_fusion'
+  | 'funk_brass'
+  | 'electro_neon'
+  | 'euro_strings'
+  | 'tropical_marimba'
+  | 'desert_oud'
+  | 'rock_highway';
+
+export interface BgmThemeConfig {
+  id: string;
+  labelJa: string;
+  bpm: number;
+  rootMidi: number;
+  scale: 'major' | 'minor' | 'pentatonic' | 'dorian' | 'mixolydian' | 'phrygian';
+  leadWave: OscillatorType;
+  counterWave: OscillatorType;
+  bassWave: OscillatorType;
+  arpWave: OscillatorType;
+  flavor: BgmFlavor;
+  transposeSemis: number;
+}
+
+export interface CourseVisualTheme {
+  moodJa: string;
+  skyDay: string;
+  skySunset: string;
+  skyNight: string;
+  fogDay: string;
+  fogSunset: string;
+  fogNight: string;
+  groundColor: string;
+  parkColor: string;
+  waterColor: string;
+  roadTint: string;
+  curbPrimary: string;
+  curbSecondary: string;
+  wallPalette: [string, string, string, string];
+  roofColor: string;
+  roofNightColor: string;
+  windowDayColor: string;
+  windowLitColor: string;
+  treeCanopyColors: [string, string];
+  treeTrunkColor: string;
+  streetlightStyle: 'classic_globe' | 'modern_arm' | 'lantern' | 'sleek_arch';
+  streetlightColor: string;
+  lampGlowColor: string;
+  accentColor: string;
+  secondaryColor: string;
+}
+
 export interface LatLon {
   lat: number;
   lon: number;
@@ -92,6 +178,8 @@ export interface LatLon {
 export interface CityMeta {
   id: CityId;
   flag: string;
+  flagColors: [string, string, string];
+  countryCode: string;
   nameJa: string;
   nameEn: string;
   region: Exclude<WorldRegion, 'all'>;
@@ -104,41 +192,33 @@ export interface CityMeta {
   groundColor: string;
   waterColor: string;
   treeStyle: 'deciduous' | 'palm' | 'sakura' | 'conifer' | 'desert';
-  landmarkKind:
-    | 'tokyo_tower'
-    | 'torii_pagoda'
-    | 'namsan_tower'
-    | 'taipei_101'
-    | 'marina_ship'
-    | 'burj_spire'
-    | 'eiffel_arc'
-    | 'big_ben'
-    | 'colosseum'
-    | 'sagrada_spires'
-    | 'brandenburg'
-    | 'windmill_gable'
-    | 'alpine_peaks'
-    | 'empire_grid'
-    | 'golden_gate'
-    | 'miami_tower'
-    | 'vancouver_sails'
-    | 'christ_ridge'
-    | 'opera_house'
-    | 'pyramids';
+  landmarkKind: LandmarkKind;
   descriptionJa: string;
 }
 
 export interface CourseDef {
   id: CourseId;
   cityId: CityId;
+  countryCode: string;
+  countryNameJa: string;
+  cityNameJa: string;
+  cityNameEn: string;
   variant: CourseVariant;
   slotNumber: 1 | 2 | 3;
   nameJa: string;
+  courseNameJa: string;
   subtitleJa: string;
   difficultyStars: 1 | 2 | 3;
   defaultTime: TimeOfDay;
   lengthHintM: number;
+  center: LatLon;
   waypoints: LatLon[];
+  fallbackLoop: Array<{ x: number; z: number }>;
+  archStyle: CityArchStyle;
+  treeStyle: 'deciduous' | 'palm' | 'sakura' | 'conifer' | 'desert';
+  landmarkKind: LandmarkKind;
+  theme: CourseVisualTheme;
+  bgmTheme: BgmThemeConfig;
 }
 
 export interface KeyBindings {

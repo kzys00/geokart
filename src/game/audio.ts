@@ -20,7 +20,8 @@
  * - Continuous RPM-linked engine, drift tire screech, and crisp one-shot SFX.
  */
 
-import type { WorldRegion } from './types';
+import type { BgmFlavor, BgmThemeConfig, CourseId, WorldRegion } from './types';
+import { getCourse } from './worlds';
 
 export type BgmMode = 'none' | 'title' | 'garage' | 'race' | 'race_final' | 'star' | 'results';
 
@@ -41,7 +42,16 @@ interface SongArrangement {
   counterWave: OscillatorType;
   bassWave: OscillatorType;
   arpWave: OscillatorType;
-  flavorMode: 'fusion' | 'citypop' | 'asia' | 'europe' | 'americas' | 'oceania' | 'star' | 'results';
+  flavorMode:
+    | 'fusion'
+    | 'citypop'
+    | 'asia'
+    | 'europe'
+    | 'americas'
+    | 'oceania'
+    | 'star'
+    | 'results'
+    | BgmFlavor;
   sections: [SectionChart, SectionChart, SectionChart, SectionChart]; // A, B, Chorus, Bridge (32 bars total!)
 }
 
@@ -868,22 +878,27 @@ const RESULTS_SONG: SongArrangement = {
 
 export interface CourseBgmSignature {
   courseId: string;
+  labelJa: string;
+  bpm: number;
+  rootMidi: number;
+  scale: BgmThemeConfig['scale'];
   bpmDelta: number;
   transposeSemis: number;
   leadWave: OscillatorType;
   counterWave: OscillatorType;
+  bassWave: OscillatorType;
   arpWave: OscillatorType;
-  flavorHint: 'asia' | 'europe' | 'americas' | 'oceania';
+  flavorHint: BgmFlavor;
 }
 
-const LEAD_WAVES: OscillatorType[] = ['sawtooth', 'triangle', 'square'];
-const ARP_WAVES: OscillatorType[] = ['triangle', 'square', 'sine'];
-const FLAVOR_HINTS: Array<'asia' | 'europe' | 'americas' | 'oceania'> = [
-  'asia',
-  'europe',
-  'americas',
-  'oceania',
-];
+const SCALE_INTERVALS: Record<BgmThemeConfig['scale'], number[]> = {
+  major: [0, 2, 4, 5, 7, 9, 11],
+  minor: [0, 2, 3, 5, 7, 8, 10],
+  pentatonic: [0, 2, 4, 7, 9, 12, 14],
+  dorian: [0, 2, 3, 5, 7, 9, 10],
+  mixolydian: [0, 2, 4, 5, 7, 9, 10],
+  phrygian: [0, 1, 3, 5, 7, 8, 10],
+};
 
 function hashString(input: string): number {
   let h = 2166136261;
@@ -894,26 +909,121 @@ function hashString(input: string): number {
   return h >>> 0;
 }
 
-/** Deterministic unique musical signature for every courseId (all 60 courses sound distinct!) */
-export function getCourseBgmSignature(courseId: string): CourseBgmSignature {
-  const h = hashString(courseId);
-  const variant = courseId.endsWith('_waterfront')
-    ? 1
-    : courseId.endsWith('_technical')
-      ? 2
-      : 0;
-  const bpmBase = variant === 2 ? 9 : variant === 1 ? -4 : 0;
-  const semiBase = variant === 2 ? 3 : variant === 1 ? -2 : 0;
-  return {
-    courseId,
-    bpmDelta: bpmBase + ((h % 11) - 5),
-    transposeSemis: semiBase + ((h >>> 4) % 5) - 2,
-    leadWave: LEAD_WAVES[(h + variant) % LEAD_WAVES.length],
-    counterWave: LEAD_WAVES[(h + variant + 1) % LEAD_WAVES.length],
-    arpWave: ARP_WAVES[((h >>> 8) + variant) % ARP_WAVES.length],
-    flavorHint: FLAVOR_HINTS[((h >>> 12) + variant) % FLAVOR_HINTS.length],
+/** Deterministic seeded PRNG for stable, memorable per-course 32-bar melodies */
+function bgmRng(seed: number): () => number {
+  let s = (seed >>> 0) || 1;
+  return () => {
+    s = Math.imul(s ^ (s >>> 15), 0x85ebca6b) >>> 0;
+    s = (s + 0x9e3779b9) >>> 0;
+    return (s >>> 0) / 0xffffffff;
   };
 }
+
+/** Deterministic unique musical signature for every courseId (all 60 courses sound distinct!) */
+export function getCourseBgmSignature(courseId: string): CourseBgmSignature {
+  const course = getCourse(courseId as CourseId);
+  const t = course.bgmTheme;
+  return {
+    courseId,
+    labelJa: t.labelJa,
+    bpm: t.bpm,
+    rootMidi: t.rootMidi,
+    scale: t.scale,
+    bpmDelta: t.bpm - 134,
+    transposeSemis: t.transposeSemis,
+    leadWave: t.leadWave,
+    counterWave: t.counterWave,
+    bassWave: t.bassWave,
+    arpWave: t.arpWave,
+    flavorHint: t.flavor,
+  };
+}
+
+/** Synthesize a unique, catchy 32-bar arrangement from a course's BgmThemeConfig */
+function buildCourseSong(courseId: string): SongArrangement {
+  const course = getCourse(courseId as CourseId);
+  const theme = course.bgmTheme;
+  const intervals = SCALE_INTERVALS[theme.scale] ?? SCALE_INTERVALS.major;
+  const rng = bgmRng(hashString(courseId + ':' + theme.id));
+  const root = theme.rootMidi + theme.transposeSemis;
+
+  const degToMidi = (deg: number, octOff = 0): number => {
+    const len = intervals.length;
+    const norm = ((deg % len) + len) % len;
+    const oct = Math.floor(deg / len) + octOff;
+    return root + intervals[norm] + oct * 12;
+  };
+
+  const progSets: number[][][] = [
+    [[0, 2, 4], [5, 7, 9], [3, 5, 7], [4, 6, 8], [0, 2, 4], [2, 4, 6], [3, 5, 7], [4, 6, 8]],
+    [[5, 7, 9], [3, 5, 7], [0, 2, 4], [4, 6, 8], [5, 7, 9], [3, 5, 7], [2, 4, 6], [4, 6, 8]],
+    [[3, 5, 7], [4, 6, 8], [2, 4, 6], [5, 7, 9], [3, 5, 7], [4, 6, 8], [0, 2, 4], [0, 2, 4]],
+    [[0, 2, 4], [3, 5, 7], [5, 7, 9], [4, 6, 8], [1, 3, 5], [4, 6, 8], [2, 4, 6], [4, 6, 8]],
+  ];
+
+  const rhythmMasks: Record<BgmFlavor, { kick: number[]; snare: number[]; hat: number[]; bass: number[] }> = {
+    citypop: { kick: [1, 0, 0, 0, 1, 0, 1, 0], snare: [0, 0, 1, 0, 0, 0, 1, 0], hat: [1, 1, 2, 1, 1, 1, 2, 1], bass: [0, 0, 7, 12, 0, 5, 7, 10] },
+    koto_fusion: { kick: [1, 0, 1, 0, 1, 0, 0, 0], snare: [0, 0, 1, 0, 0, 0, 1, 1], hat: [1, 0, 1, 2, 1, 0, 1, 1], bass: [0, 0, 5, 7, 0, 7, 12, 7] },
+    funk_brass: { kick: [1, 0, 0, 1, 0, 0, 1, 0], snare: [0, 0, 1, 0, 0, 1, 0, 0], hat: [1, 1, 1, 2, 1, 1, 1, 2], bass: [0, 12, 0, 10, 7, 0, 5, 7] },
+    electro_neon: { kick: [1, 0, 1, 0, 1, 0, 1, 0], snare: [0, 0, 1, 0, 0, 0, 1, 0], hat: [0, 2, 1, 2, 0, 2, 1, 2], bass: [0, 12, 0, 12, 0, 12, 7, 12] },
+    euro_strings: { kick: [1, 0, 0, 0, 1, 0, 0, 0], snare: [0, 0, 1, 0, 0, 0, 1, 0], hat: [1, 1, 1, 1, 1, 1, 2, 1], bass: [0, 7, 12, 7, 0, 7, 12, 7] },
+    tropical_marimba: { kick: [1, 0, 0, 1, 1, 0, 1, 0], snare: [0, 0, 1, 0, 0, 1, 0, 0], hat: [1, 2, 1, 1, 1, 2, 1, 1], bass: [0, 0, 7, 0, 5, 7, 0, 12] },
+    desert_oud: { kick: [1, 0, 1, 0, 0, 1, 1, 0], snare: [0, 0, 1, 0, 1, 0, 0, 1], hat: [1, 1, 0, 2, 1, 1, 0, 2], bass: [0, 0, 1, 7, 0, 0, 5, 7] },
+    rock_highway: { kick: [1, 0, 1, 0, 1, 0, 1, 1], snare: [0, 0, 1, 0, 0, 0, 1, 0], hat: [1, 1, 2, 1, 1, 1, 2, 1], bass: [0, 0, 0, 0, 7, 7, 5, 7] },
+  };
+  const groove = rhythmMasks[theme.flavor] ?? rhythmMasks.citypop;
+
+  const makeSection = (sIdx: 0 | 1 | 2 | 3): SectionChart => {
+    const prog = progSets[(sIdx + Math.floor(rng() * 4)) % progSets.length];
+    const chords = prog.map((triad) => triad.map((d) => degToMidi(d, 0)));
+    const motif = Array.from({ length: 8 }, (_, step) => {
+      if (step % 2 === 1 && rng() < 0.38) return 0;
+      return Math.floor(rng() * 7) + (sIdx === 2 ? 2 : 0);
+    });
+    const motifB = motif.map((d, i) => (d === 0 && rng() < 0.5 ? 0 : d + (i % 3 === 0 ? 1 : -1)));
+
+    const lead: number[] = [];
+    const counter: number[] = [];
+    for (let bar = 0; bar < 8; bar++) {
+      const chordDeg = prog[bar][0];
+      const phrase = bar % 2 === 0 ? motif : motifB;
+      for (let beat = 0; beat < 8; beat++) {
+        const p = phrase[beat];
+        if (p === 0 && beat !== 0) {
+          lead.push(0);
+          counter.push(beat === 4 ? degToMidi(chordDeg + 2, 0) : 0);
+        } else {
+          const deg = beat === 0 ? chordDeg + (sIdx === 2 ? 4 : 2) : chordDeg + p;
+          lead.push(degToMidi(deg, 1));
+          counter.push(beat % 2 === 0 ? degToMidi(deg - 2, 0) : 0);
+        }
+      }
+    }
+
+    return {
+      chords,
+      bassPattern: groove.bass,
+      lead,
+      counter,
+      kick: groove.kick,
+      snare: groove.snare,
+      hat: groove.hat,
+    };
+  };
+
+  return {
+    bpm: Math.max(114, Math.min(164, theme.bpm)),
+    baseKeyMidi: root,
+    leadWave: theme.leadWave,
+    counterWave: theme.counterWave,
+    bassWave: theme.bassWave,
+    arpWave: theme.arpWave,
+    flavorMode: theme.flavor,
+    sections: [makeSection(0), makeSection(1), makeSection(2), makeSection(3)],
+  };
+}
+
+const COURSE_SONG_CACHE = new Map<string, SongArrangement>();
 
 export class SoundEngine {
   private ctx: AudioContext | null = null;
@@ -1100,26 +1210,22 @@ export class SoundEngine {
     if (mode === 'star') return STAR_SONG;
     if (mode === 'results') return RESULTS_SONG;
 
-    const base =
-      this.region === 'europe'
-        ? RACE_EUROPE_SONG
-        : this.region === 'americas'
-          ? RACE_AMERICAS_SONG
-          : this.region === 'oceania_africa'
-            ? RACE_OCEANIA_SONG
-            : RACE_ASIA_SONG;
+    if (this.courseId) {
+      let cached = COURSE_SONG_CACHE.get(this.courseId);
+      if (!cached) {
+        cached = buildCourseSong(this.courseId);
+        COURSE_SONG_CACHE.set(this.courseId, cached);
+      }
+      return cached;
+    }
 
-    if (!this.courseId) return base;
-    const sig = getCourseBgmSignature(this.courseId);
-    return {
-      ...base,
-      bpm: Math.max(116, Math.min(162, base.bpm + sig.bpmDelta)),
-      baseKeyMidi: base.baseKeyMidi + sig.transposeSemis,
-      leadWave: sig.leadWave,
-      counterWave: sig.counterWave,
-      arpWave: sig.arpWave,
-      flavorMode: sig.flavorHint,
-    };
+    return this.region === 'europe'
+      ? RACE_EUROPE_SONG
+      : this.region === 'americas'
+        ? RACE_AMERICAS_SONG
+        : this.region === 'oceania_africa'
+          ? RACE_OCEANIA_SONG
+          : RACE_ASIA_SONG;
   }
 
   private playTone(
@@ -1328,11 +1434,8 @@ export class SoundEngine {
     if (!ctx || ctx.state !== 'running') return;
 
     const song = this.getSongForMode(mode);
-    const courseTranspose =
-      (mode === 'race' || mode === 'race_final') && this.courseId
-        ? getCourseBgmSignature(this.courseId).transposeSemis
-        : 0;
-    const semi = (mode === 'race_final' ? 1 : 0) + courseTranspose;
+    // Dedicated course songs already bake in transposeSemis; Final Lap still steps up +1 semitone!
+    const semi = mode === 'race_final' ? 1 : 0;
     const tempoMult = mode === 'race_final' ? 1.2 : 1.0;
     const stepDur = (60 / (song.bpm * tempoMult)) * 0.48;
 
@@ -1349,7 +1452,7 @@ export class SoundEngine {
           this.playTone(
             this.midiToFreq(n + semi),
             stepDur * 7.6,
-            song.flavorMode === 'europe' ? 'sawtooth' : 'triangle',
+            song.flavorMode === 'europe' || song.flavorMode === 'euro_strings' ? 'sawtooth' : 'triangle',
             0.014,
             0,
             undefined,
@@ -1416,17 +1519,17 @@ export class SoundEngine {
     if (leadNote > 0) {
       const vol = isChorus ? 0.042 : isBridge ? 0.031 : 0.035;
       const cutoff =
-        song.flavorMode === 'americas'
+        song.flavorMode === 'americas' || song.flavorMode === 'funk_brass' || song.flavorMode === 'rock_highway'
           ? 3400
-          : song.flavorMode === 'europe'
+          : song.flavorMode === 'europe' || song.flavorMode === 'euro_strings' || song.flavorMode === 'desert_oud'
             ? 2700
             : 3800;
       const freq = this.midiToFreq(leadNote + semi);
       this.playTone(freq, stepDur * 1.55, song.leadWave, vol, 0, undefined, cutoff, {
         pan: -0.05,
-        vibratoHz: 5.6,
+        vibratoHz: song.flavorMode === 'desert_oud' ? 6.4 : 5.6,
         vibratoDepth: isChorus ? 5.2 : 3.2,
-        attack: 0.01,
+        attack: song.flavorMode === 'koto_fusion' || song.flavorMode === 'tropical_marimba' ? 0.005 : 0.01,
         reverb: isChorus ? 0.42 : 0.28,
         delaySend: isChorus ? 0.28 : 0.16,
       });
@@ -1438,8 +1541,15 @@ export class SoundEngine {
           reverb: 0.35,
         });
       }
-      // Octave sparkle on chorus in Asia/Star
-      if (isChorus && (song.flavorMode === 'asia' || song.flavorMode === 'star')) {
+      // Octave sparkle on chorus for bright electronic/koto/tropical/star themes
+      if (
+        isChorus &&
+        (song.flavorMode === 'asia' ||
+          song.flavorMode === 'electro_neon' ||
+          song.flavorMode === 'koto_fusion' ||
+          song.flavorMode === 'tropical_marimba' ||
+          song.flavorMode === 'star')
+      ) {
         this.playTone(this.midiToFreq(leadNote + semi + 12), stepDur * 0.85, 'triangle', 0.013, 0, undefined, undefined, {
           pan: 0.38,
           delaySend: 0.32,
@@ -1486,7 +1596,7 @@ export class SoundEngine {
       }
     }
 
-    // ── Track 4: Chord Arpeggio / Brass Stabs / Electric Piano Comping (panned right/wide) ──
+    // ── Track 4: Chord Arpeggio / Brass Stabs / Electric Piano Comping / Marimba ──
     const arpMidi = chord[beat % chord.length] + 12 + semi;
     if (song.flavorMode === 'citypop') {
       if (beat === 0 || beat === 3 || beat === 6) {
@@ -1498,12 +1608,25 @@ export class SoundEngine {
           });
         });
       }
-    } else if (song.flavorMode === 'americas' && (beat === 0 || beat === 3 || beat === 6)) {
+    } else if ((song.flavorMode === 'americas' || song.flavorMode === 'funk_brass') && (beat === 0 || beat === 3 || beat === 6)) {
       chord.forEach((n, idx) => {
         this.playTone(this.midiToFreq(n + 12 + semi), stepDur * 0.98, 'sawtooth', 0.011, 0, undefined, 2300, {
           pan: -0.42 + idx * 0.28,
           q: 1.6,
           reverb: 0.3,
+        });
+      });
+    } else if (song.flavorMode === 'tropical_marimba') {
+      this.playTone(this.midiToFreq(arpMidi), stepDur * 0.42, 'sine', 0.018, 0, undefined, 3600, {
+        pan: beat % 2 === 0 ? 0.48 : -0.48,
+        attack: 0.004,
+        delaySend: 0.26,
+      });
+    } else if (song.flavorMode === 'rock_highway' && beat % 2 === 0) {
+      chord.slice(0, 2).forEach((n, idx) => {
+        this.playTone(this.midiToFreq(n + semi), stepDur * 1.1, 'sawtooth', 0.012, 0, undefined, 2100, {
+          pan: idx === 0 ? -0.4 : 0.4,
+          q: 1.8,
         });
       });
     } else {
@@ -1516,17 +1639,18 @@ export class SoundEngine {
 
     // ── Track 5: Thick Layered Warm Pad / Strings ──
     if (beat === 0) {
-      const padVol = song.flavorMode === 'europe' ? 0.016 : isChorus ? 0.014 : 0.01;
+      const isStrings = song.flavorMode === 'europe' || song.flavorMode === 'euro_strings';
+      const padVol = isStrings ? 0.016 : isChorus ? 0.014 : 0.01;
       chord.slice(0, 3).forEach((n, idx) => {
         const pan = (idx - 1) * 0.62;
         this.playTone(
           this.midiToFreq(n + semi),
           stepDur * 7.6,
-          song.flavorMode === 'europe' ? 'sawtooth' : 'sine',
+          isStrings ? 'sawtooth' : 'sine',
           padVol,
           0,
           undefined,
-          song.flavorMode === 'europe' ? 1450 : 1800,
+          isStrings ? 1450 : 1800,
           { pan, attack: 0.08, reverb: 0.58, detune: idx === 0 ? -5 : idx === 2 ? 5 : 0 }
         );
       });

@@ -112,8 +112,8 @@ export function GarageLobby({
   return (
     <div className="w-full h-full flex flex-col bg-slate-950 text-slate-50 overflow-hidden">
       {/* Top Bar */}
-      <header className="flex items-center justify-between gap-6 px-6 py-3.5 bg-slate-900/95 border-b border-white/10 shrink-0">
-        <div className="flex items-center gap-3">
+      <header className="flex items-center justify-between gap-3 md:gap-6 px-4 md:px-6 py-3 bg-slate-900/95 border-b border-white/10 shrink-0 overflow-x-auto gkw-scroll">
+        <div className="flex items-center gap-3 shrink-0">
           <button
             type="button"
             onClick={onBackTitle}
@@ -122,22 +122,22 @@ export function GarageLobby({
             <ArrowLeft className="w-4 h-4" />
             タイトル
           </button>
-          <div className="font-display text-lg md:text-xl font-black tracking-wide text-white whitespace-nowrap">
+          <div className="font-display text-lg md:text-xl font-black tracking-wide text-white whitespace-nowrap hidden sm:block">
             GEO KART <span className="text-sky-400">WORLD</span>
           </div>
         </div>
 
         {/* Center Segmented Tab */}
-        <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-950 border border-white/10">
+        <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-950 border border-white/10 shrink-0">
           <button
             type="button"
             onClick={() => setTab('world')}
-            className={`px-4 py-1.5 rounded-md text-xs md:text-sm font-bold flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap ${
+            className={`px-3 md:px-4 py-1.5 rounded-md text-xs md:text-sm font-bold flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap ${
               tab === 'world' ? 'bg-sky-500 text-slate-950' : 'text-slate-300 hover:text-white'
             }`}
           >
             <Globe className="w-4 h-4" />
-            ワールド選択 (20都市)
+            ワールド選択 (20カ国・60コース)
           </button>
           <button
             type="button"
@@ -354,7 +354,7 @@ export function GarageLobby({
             {roomSettings.raceMode === 'gp' ? 'GP 3戦' : 'シングル'}
           </span>
           <span className="truncate">
-            {selectedCity.flag} {selectedCity.nameJa} · {roomSettings.raceMode === 'gp' ? '全3コース連続' : selectedCourse.nameJa} · {roomSettings.laps}周 · CPU {roomSettings.cpuCount}台
+            {selectedCity.flag} {selectedCity.nameJa} · {roomSettings.raceMode === 'gp' ? '3都市GP連続戦' : `${selectedCourse.cityNameJa} / ${selectedCourse.courseNameJa}`} · {roomSettings.laps}周 · CPU {roomSettings.cpuCount}台
           </span>
         </div>
         {isHost ? (

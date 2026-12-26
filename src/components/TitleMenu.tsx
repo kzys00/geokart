@@ -339,7 +339,7 @@ export function TitleMenu({
           </div>
 
           <p className="mt-1.5 text-xs md:text-sm font-bold text-sky-200/90 tracking-wide">
-            世界20都市・全60コースの実在道路を駆け抜ける3Dオンライン対戦レース
+            世界20カ国・60都市・全60コースの実在道路を駆け抜ける3Dオンライン対戦レース
           </p>
         </div>
 

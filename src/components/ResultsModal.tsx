@@ -1,7 +1,8 @@
-import { ArrowRight, Download, Home, Map, Play, RotateCcw, Trophy } from 'lucide-react';
+import { ArrowRight, Camera, Download, Film, Home, Map, Play, RotateCcw, Square, Trophy } from 'lucide-react';
 import { calculateGpPoints } from '../game/gp';
 import type { RecordedHighlightClip } from '../game/recorder';
-import type { GpStanding, RaceMode, RaceResultEntry } from '../game/types';
+import type { ReplayRecording } from '../game/replay';
+import type { CameraMode, GpStanding, RaceMode, RaceResultEntry } from '../game/types';
 
 function formatTime(ms: number | null): string {
   if (ms === null) return '---';
@@ -36,6 +37,16 @@ export function ResultsModal({
   isHost,
   canRestart,
   recordedClip,
+  replayRecording,
+  replayActive,
+  replayExporting,
+  replayExportError,
+  cameraMode,
+  spectateTargetId,
+  onChangeCameraMode,
+  onChangeSpectateTarget,
+  onToggleReplayPreview,
+  onExportReplayVideo,
   onDownloadClip,
   onNextGpCourse,
   onPlayAgain,
@@ -51,6 +62,16 @@ export function ResultsModal({
   isHost: boolean;
   canRestart: boolean;
   recordedClip?: RecordedHighlightClip | null;
+  replayRecording?: ReplayRecording | null;
+  replayActive?: boolean;
+  replayExporting?: boolean;
+  replayExportError?: string | null;
+  cameraMode?: CameraMode;
+  spectateTargetId?: string;
+  onChangeCameraMode?: (mode: CameraMode) => void;
+  onChangeSpectateTarget?: (id: string) => void;
+  onToggleReplayPreview?: () => void;
+  onExportReplayVideo?: () => void;
   onDownloadClip?: () => void;
   onNextGpCourse: () => void;
   onPlayAgain: () => void;
@@ -196,8 +217,94 @@ export function ResultsModal({
           })}
         </div>
 
-        {/* Recorded Highlight Download Bar */}
-        {recordedClip && onDownloadClip && (
+        {/* Post-Race Highlight Replay & Audio-Synced Video Export Panel */}
+        {replayRecording && replayRecording.frames.length > 1 && (
+          <div className="rounded-2xl bg-slate-950/65 border border-white/15 p-4 flex flex-col gap-3 shrink-0">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-black text-sky-200 tracking-wide">
+                <Film className="w-4 h-4 text-sky-300" />
+                <span>ハイライトリプレイ・音声付き動画保存</span>
+                <span className="text-slate-400 font-mono-num">
+                  ({Math.min(24, replayRecording.durationSec).toFixed(1)}s)
+                </span>
+              </div>
+              {onToggleReplayPreview && (
+                <button
+                  type="button"
+                  onClick={onToggleReplayPreview}
+                  className={`h-8 px-3 rounded-lg text-[11px] font-black flex items-center gap-1.5 cursor-pointer transition-colors ${
+                    replayActive
+                      ? 'bg-emerald-400 text-slate-950'
+                      : 'bg-white/12 hover:bg-white/20 text-white'
+                  }`}
+                >
+                  {replayActive ? <Square className="w-3 h-3 fill-slate-950" /> : <Play className="w-3 h-3 fill-white" />}
+                  {replayActive ? 'プレビュー停止' : '背景で再生'}
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <label className="flex items-center gap-2 text-[11px] font-bold text-slate-300">
+                <span className="shrink-0">対象</span>
+                <select
+                  value={spectateTargetId ?? results[0]?.id ?? ''}
+                  onChange={(e) => onChangeSpectateTarget?.(e.target.value)}
+                  className="flex-1 h-9 px-2.5 rounded-lg bg-slate-900 border border-white/20 text-white text-xs font-bold outline-none focus:border-sky-400"
+                >
+                  {results.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {ordinalLabel(r.rank)} · {r.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="flex items-center gap-2 text-[11px] font-bold text-slate-300">
+                <Camera className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                <select
+                  value={cameraMode ?? 'chase'}
+                  onChange={(e) => onChangeCameraMode?.(e.target.value as CameraMode)}
+                  className="flex-1 h-9 px-2.5 rounded-lg bg-slate-900 border border-white/20 text-white text-xs font-bold outline-none focus:border-sky-400"
+                >
+                  <option value="chase">追従カメラ</option>
+                  <option value="dynamic">ダイナミックTV</option>
+                  <option value="overhead">俯瞰カメラ</option>
+                  <option value="front">正面寄りカメラ</option>
+                </select>
+              </label>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              {onExportReplayVideo && (
+                <button
+                  type="button"
+                  disabled={replayExporting}
+                  onClick={onExportReplayVideo}
+                  className="flex-1 min-w-[200px] h-10 px-4 rounded-xl bg-rose-500 hover:bg-rose-400 disabled:opacity-60 text-white font-black text-xs sm:text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                >
+                  <Download className="w-4 h-4" />
+                  {replayExporting ? '音声付き動画を生成中…' : '音声付き動画で保存 (.webm/.mp4)'}
+                </button>
+              )}
+              {recordedClip && onDownloadClip && (
+                <button
+                  type="button"
+                  onClick={onDownloadClip}
+                  className="h-10 px-4 rounded-xl bg-rose-500/20 hover:bg-rose-500/32 border border-rose-300/45 text-rose-100 font-black text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5 text-rose-300" />
+                  保存済 ({recordedClip.durationSec.toFixed(1)}s · {(recordedClip.sizeBytes / (1024 * 1024)).toFixed(1)}MB)
+                </button>
+              )}
+            </div>
+            {replayExportError && (
+              <div className="text-[11px] font-bold text-rose-300">{replayExportError}</div>
+            )}
+          </div>
+        )}
+
+        {/* Fallback download bar if only live-recorded clip exists */}
+        {(!replayRecording || replayRecording.frames.length <= 1) && recordedClip && onDownloadClip && (
           <button
             type="button"
             onClick={onDownloadClip}

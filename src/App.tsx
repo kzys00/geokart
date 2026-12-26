@@ -19,6 +19,7 @@ import {
   isRecordingSupported,
   type RecordedHighlightClip,
 } from './game/recorder';
+import type { ReplayRecording } from './game/replay';
 import { getCity, getCourse } from './game/worlds';
 import { PeerRoomManager } from './net/peerManager';
 import type {
@@ -40,7 +41,7 @@ import type {
 } from './game/types';
 
 const INITIAL_ROOM_SETTINGS: RoomSettings = {
-  courseId: 'tokyo_avenue',
+  courseId: 'jp_tokyo',
   timeOfDay: 'day',
   laps: 3,
   cpuCount: 3,
@@ -126,6 +127,11 @@ export default function App() {
   const [recordElapsedSec, setRecordElapsedSec] = useState(0);
   const [recordError, setRecordError] = useState<string | null>(null);
   const [recordedClip, setRecordedClip] = useState<RecordedHighlightClip | null>(null);
+  const [replayRecording, setReplayRecording] = useState<ReplayRecording | null>(null);
+  const [replayActive, setReplayActive] = useState(false);
+  const [replayExportToken, setReplayExportToken] = useState(0);
+  const [replayExporting, setReplayExporting] = useState(false);
+  const [replayExportError, setReplayExportError] = useState<string | null>(null);
   const recorderHandleRef = useRef<RaceRecorderHandle | null>(null);
   const recordingSupported = isRecordingSupported();
   const [lobbyPlayers, setLobbyPlayers] = useState<PlayerLobbyInfo[]>([
@@ -208,7 +214,7 @@ export default function App() {
   const [netStage, setNetStage] = useState<string | null>(null);
 
   const [activeTrack, setActiveTrack] = useState<BuiltTrackData | null>(() =>
-    autostart ? buildFallbackTrackSync('tokyo_avenue') : null
+    autostart ? buildFallbackTrackSync('jp_tokyo') : null
   );
   const [raceRoster, setRaceRoster] = useState<PlayerLobbyInfo[]>(() =>
     autostart ? buildRaceRoster(lobbyPlayers, 3) : []
@@ -290,11 +296,16 @@ export default function App() {
       setScreen('loading');
       setHud(INITIAL_HUD);
       setResults([]);
+      setReplayRecording(null);
+      setReplayActive(false);
+      setReplayExporting(false);
+      setReplayExportError(null);
+      const courseMeta = getCourse(settings.courseId);
       setLoadProgress({
         stage: 'road',
         label: 'Fetching Real Map Data...（道路・建物データを取得中）',
         pct: 12,
-        detail: `${getCity(getCourse(settings.courseId).cityId).nameJa} / ${getCourse(settings.courseId).nameJa}`,
+        detail: `${courseMeta.cityNameJa} · ${courseMeta.courseNameJa}`,
       });
 
       const built = await loadCourseGeoData(settings.courseId, setLoadProgress, skipNetwork);
@@ -489,6 +500,10 @@ export default function App() {
     setIsReady(false);
     setGpCourseIdx(0);
     setGpStandings([]);
+    setReplayRecording(null);
+    setReplayActive(false);
+    setReplayExporting(false);
+    setReplayExportError(null);
     setNetStage(null);
     setScreen('title');
   };
@@ -513,7 +528,7 @@ export default function App() {
   };
 
   return (
-    <div className="w-screen h-screen overflow-hidden bg-slate-950 text-slate-50 relative">
+    <div className="w-screen h-[100dvh] overflow-hidden bg-slate-950 text-slate-50 relative">
       {screen === 'title' && (
         <TitleMenu
           playerName={playerName}
@@ -585,7 +600,7 @@ export default function App() {
             recorderHandleRef={recorderHandleRef}
             touchStateRef={touchStateRef}
             onHudUpdate={setHud}
-            onRaceFinish={async (res) => {
+            onRaceFinish={async (res, replay) => {
               if (recorderHandleRef.current?.isRecording()) {
                 try {
                   const clip = await recorderHandleRef.current.stop();
@@ -599,6 +614,10 @@ export default function App() {
                   setIsRecording(false);
                 }
               }
+              setReplayRecording(replay);
+              setReplayActive(false);
+              setReplayExporting(false);
+              setReplayExportError(null);
               setResults(res);
               if (roomSettings.raceMode === 'gp') {
                 setGpStandings((prev) => applyRaceToGpStandings(prev, res));
@@ -607,6 +626,22 @@ export default function App() {
             }}
             onSendNet={(msg) => peerManagerRef.current?.sendRaceMessage(msg)}
             registerNetHandler={registerNetHandler}
+            replayRecording={replayRecording}
+            replayActive={replayActive}
+            replayExportToken={replayExportToken}
+            onReplayExportDone={(clip) => {
+              setReplayExporting(false);
+              setReplayExportError(null);
+              setRecordedClip((prev) => {
+                if (prev?.url) URL.revokeObjectURL(prev.url);
+                return clip;
+              });
+              downloadHighlightClip(clip, roomSettings.courseId);
+            }}
+            onReplayExportError={(msg) => {
+              setReplayExporting(false);
+              setReplayExportError(msg);
+            }}
           />
           {screen !== 'gameover' && (
             <RaceHud
@@ -633,12 +668,16 @@ export default function App() {
 
       {screen === 'paused' && (
         <PauseModal
-          canRestart={playMode === 'solo'}
+          canRestart={playMode === 'solo' && roomSettings.raceMode !== 'gp'}
           onResume={() => setScreen('playing')}
           onRestart={() => launchRace(roomSettings, lobbyPlayers, true)}
           onReturnGarage={() => {
             setGpCourseIdx(0);
             setGpStandings([]);
+            setReplayRecording(null);
+            setReplayActive(false);
+            setReplayExporting(false);
+            setReplayExportError(null);
             if (playMode === 'host') peerManagerRef.current?.sendReturnToLobby();
             setScreen('lobby');
           }}
@@ -651,12 +690,28 @@ export default function App() {
           results={results}
           raceMode={roomSettings.raceMode}
           cityNameJa={getCity(getCourse(roomSettings.courseId).cityId).nameJa}
-          courseNameJa={getCourse(roomSettings.courseId).nameJa}
+          courseNameJa={`${getCourse(roomSettings.courseId).cityNameJa} · ${getCourse(roomSettings.courseId).courseNameJa}`}
           gpCourseIdx={gpCourseIdx}
           gpStandings={gpStandings}
           isHost={playMode === 'solo' || playMode === 'host'}
-          canRestart={playMode === 'solo'}
+          canRestart={playMode === 'solo' && roomSettings.raceMode !== 'gp'}
           recordedClip={recordedClip}
+          replayRecording={replayRecording}
+          replayActive={replayActive}
+          replayExporting={replayExporting}
+          replayExportError={replayExportError}
+          cameraMode={cameraMode}
+          spectateTargetId={spectateTargetId}
+          onChangeCameraMode={setCameraMode}
+          onChangeSpectateTarget={setSpectateTargetId}
+          onToggleReplayPreview={() => setReplayActive((v) => !v)}
+          onExportReplayVideo={() => {
+            if (!replayRecording || replayExporting) return;
+            setReplayExporting(true);
+            setReplayExportError(null);
+            setReplayActive(true);
+            setReplayExportToken((t) => t + 1);
+          }}
           onDownloadClip={() => {
             if (recordedClip) downloadHighlightClip(recordedClip, roomSettings.courseId);
           }}
@@ -671,6 +726,10 @@ export default function App() {
           onReturnGarage={() => {
             setGpCourseIdx(0);
             setGpStandings([]);
+            setReplayRecording(null);
+            setReplayActive(false);
+            setReplayExporting(false);
+            setReplayExportError(null);
             if (playMode === 'host') peerManagerRef.current?.sendReturnToLobby();
             setScreen('lobby');
           }}
