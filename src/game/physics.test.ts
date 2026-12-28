@@ -61,7 +61,7 @@ test('kart accelerates smoothly toward 135-170 km/h range in ~3 seconds', () => 
   assert.ok(kmh >= 130 && kmh <= 195, `expected faster racing speed (~1.35x), got ${kmh.toFixed(1)} km/h`);
 });
 
-test('3-tier drift charges blue -> orange -> purple and triggers boost on release', () => {
+test('drift input stays disabled and grants no mini-turbo boost', () => {
   const track = buildFallbackTrackSync('fr_paris');
   const karts = createInitialKarts(track, [makePlayer('p1')], 'p1');
   const k = karts[0];
@@ -78,9 +78,10 @@ test('3-tier drift charges blue -> orange -> purple and triggers boost on releas
       1 / 60
     );
   }
-  assert.ok(k.driftTier >= 2, `drift tier should reach at least orange (got ${k.driftTier})`);
+  assert.equal(k.drifting, false, 'drifting must remain disabled');
+  assert.equal(k.driftTier, 0, 'drift tier must remain 0');
 
-  // Release drift -> triggers mini-turbo boost
+  // Releasing drift input must not trigger any mini-turbo boost
   stepKartPhysics(
     k,
     { forward: true, backward: false, left: false, right: false, drift: false, itemJustPressed: false },
@@ -90,7 +91,7 @@ test('3-tier drift charges blue -> orange -> purple and triggers boost on releas
     4000,
     1 / 60
   );
-  assert.ok(k.boostTimer > 0.5, 'mini-turbo boost should activate upon releasing drift');
+  assert.equal(k.boostTimer, 0, 'mini-turbo boost must not activate');
 });
 
 test('guardrail collision keeps kart within track width and prevents clipping out', () => {

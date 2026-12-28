@@ -989,7 +989,7 @@ export const COURSES: CourseDef[] = [
   buildCourse({
     id: 'es_madrid', countryId: 'es', slot: 2, variant: 'technical',
     cityJa: 'マドリード', cityEn: 'MADRID', courseNameJa: '王宮〜グラン・ビア夜街',
-    subtitleJa: '壮麗な石造通り・ナイト高速ドリフト', stars: 2, time: 'night', lengthM: 2550,
+    subtitleJa: '壮麗な石造通り・ナイト高速コーナー', stars: 2, time: 'night', lengthM: 2550,
     archetype: 'canyon_twist', scaleR: 190, archStyle: 'haussmann', treeStyle: 'deciduous', landmarkKind: 'eiffel_arc',
     waypoints: [[40.4200, -3.7058], [40.4240, -3.7010], [40.4216, -3.6948], [40.4166, -3.6960], [40.4162, -3.7032]],
     theme: makeTheme({
@@ -1333,7 +1333,7 @@ export const COURSES: CourseDef[] = [
   buildCourse({
     id: 'mx_guanajuato', countryId: 'mx', slot: 3, variant: 'technical',
     cityJa: 'グアナファト', cityEn: 'GUANAJUATO', courseNameJa: 'カラフル丘の夜景S字',
-    subtitleJa: '宝石箱の夜景・連続ドリフトテクニカル', stars: 3, time: 'night', lengthM: 2350,
+    subtitleJa: '宝石箱の夜景・連続カーブテクニカル', stars: 3, time: 'night', lengthM: 2350,
     archetype: 'canyon_twist', scaleR: 184, archStyle: 'mediterranean', treeStyle: 'desert', landmarkKind: 'cathedral_dome',
     waypoints: [[21.0167, -101.2533], [21.0204, -101.2498], [21.0182, -101.2448], [21.0134, -101.2462], [21.0130, -101.2516]],
     theme: makeTheme({

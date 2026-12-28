@@ -24,7 +24,6 @@ interface RaceHudProps {
   onToggleRecord: () => void;
   onToggleMute: () => void;
   onPause: () => void;
-  onTouchInput: (key: 'left' | 'right' | 'forward' | 'drift' | 'item', pressed: boolean) => void;
 }
 
 function ordinalSuffix(rank: number): string {
@@ -78,7 +77,6 @@ export function RaceHud({
   onToggleRecord,
   onToggleMute,
   onPause,
-  onTouchInput,
 }: RaceHudProps) {
   const [showCamPanel, setShowCamPanel] = useState(false);
   const [coinPopKey, setCoinPopKey] = useState(0);
@@ -110,23 +108,11 @@ export function RaceHud({
   const [isPortrait, setIsPortrait] = useState(() =>
     typeof window !== 'undefined' ? window.innerHeight > window.innerWidth : false
   );
-  const [isCompactLandscape, setIsCompactLandscape] = useState(() =>
-    typeof window !== 'undefined'
-      ? window.innerWidth >= window.innerHeight &&
-        (window.innerHeight < 520 || 'ontouchstart' in window || navigator.maxTouchPoints > 0)
-      : false
-  );
-
   useEffect(() => {
     const syncOrientation = () => {
       const w = window.visualViewport?.width ?? window.innerWidth;
       const h = window.visualViewport?.height ?? window.innerHeight;
-      const portrait = h > w;
-      const hasTouch =
-        typeof navigator !== 'undefined' &&
-        ('ontouchstart' in window || navigator.maxTouchPoints > 0);
-      setIsPortrait(portrait);
-      setIsCompactLandscape(!portrait && (h < 520 || hasTouch));
+      setIsPortrait(h > w);
     };
     syncOrientation();
     window.addEventListener('resize', syncOrientation);
@@ -433,11 +419,7 @@ export function RaceHud({
       {minimapData && (
         <div
           className={`flex absolute items-center justify-center rounded-2xl p-1.5 gkw-glass-soft ${
-            isPortrait
-              ? 'right-3.5 top-20'
-              : isCompactLandscape
-                ? 'right-4 top-16 scale-[0.72] origin-top-right'
-                : 'right-6 top-24'
+            isPortrait ? 'right-3.5 top-20' : 'right-6 top-24'
           }`}
         >
           <svg
@@ -526,11 +508,7 @@ export function RaceHud({
       {hud.waitingForFinishers && (
         <div
           className={`absolute pointer-events-none z-30 ${
-            isPortrait
-              ? 'right-3.5 bottom-48 max-w-[16rem]'
-              : isCompactLandscape
-                ? 'right-4 bottom-24 max-w-[17rem]'
-                : 'right-7 bottom-28 max-w-[20rem]'
+            isPortrait ? 'right-3.5 bottom-24 max-w-[16rem]' : 'right-7 bottom-28 max-w-[20rem]'
           }`}
         >
           <div className="px-4 py-2.5 rounded-2xl bg-slate-950/88 backdrop-blur-md border border-emerald-300/45 shadow-xl flex flex-col gap-0.5 text-right">
@@ -572,11 +550,7 @@ export function RaceHud({
       {/* BOTTOM-LEFT: Bold Italic Rank Badge */}
       <div
         className={`absolute flex items-end gap-2.5 ${
-          isPortrait
-            ? 'bottom-28 left-3.5'
-            : isCompactLandscape
-              ? 'bottom-[82px] left-4'
-              : 'bottom-6 left-7'
+          isPortrait ? 'bottom-5 left-4' : 'bottom-6 left-7'
         }`}
       >
         <div
@@ -585,46 +559,22 @@ export function RaceHud({
           style={{ color: rankGradientColor(hud.rank) }}
         >
           <span
-            className={`${
-              isPortrait || isCompactLandscape ? 'text-5xl' : 'text-7xl md:text-8xl'
-            } rank-stroke`}
+            className={`${isPortrait ? 'text-5xl' : 'text-7xl md:text-8xl'} rank-stroke`}
           >
             {hud.rank}
           </span>
           <span
-            className={`${
-              isPortrait || isCompactLandscape ? 'text-2xl' : 'text-3xl md:text-4xl'
-            } hud-text-stroke ml-0.5`}
+            className={`${isPortrait ? 'text-2xl' : 'text-3xl md:text-4xl'} hud-text-stroke ml-0.5`}
           >
             {ordinalSuffix(hud.rank)}
           </span>
         </div>
-
-        {hud.driftTier > 0 && (
-          <div
-            className="mb-2 px-2.5 py-1 rounded-md text-[11px] font-black text-slate-950 uppercase"
-            style={{
-              background:
-                hud.driftTier === 3
-                  ? '#c084fc'
-                  : hud.driftTier === 2
-                    ? '#fb923c'
-                    : '#38bdf8',
-            }}
-          >
-            {hud.driftTier === 3 ? 'ULTRA!' : hud.driftTier === 2 ? 'SUPER' : 'MINI'}
-          </div>
-        )}
       </div>
 
       {/* BOTTOM-RIGHT: Glass LAP / COINS Panel (zero speedometer!) */}
       <div
         className={`absolute rounded-2xl flex items-center gkw-glass ${
-          isPortrait
-            ? 'bottom-28 right-3.5 px-4 py-2.5 gap-4'
-            : isCompactLandscape
-              ? 'bottom-[82px] right-4 px-4 py-2 gap-4'
-              : 'bottom-6 right-7 px-7 py-4 gap-7'
+          isPortrait ? 'bottom-5 right-4 px-4 py-2.5 gap-4' : 'bottom-6 right-7 px-7 py-4 gap-7'
         }`}
       >
         <div className="text-center">
@@ -637,12 +587,12 @@ export function RaceHud({
           </div>
           <div
             className={`font-display font-black leading-none font-mono-num ${
-              isPortrait || isCompactLandscape ? 'text-2xl' : 'text-3xl md:text-4xl'
+              isPortrait ? 'text-2xl' : 'text-3xl md:text-4xl'
             } ${isFinalLap ? 'text-rose-400 final-lap-pulse' : 'text-white'}`}
           >
             {hud.lap}
             <span
-              className={`${isPortrait || isCompactLandscape ? 'text-sm' : 'text-lg md:text-xl'} ${
+              className={`${isPortrait ? 'text-sm' : 'text-lg md:text-xl'} ${
                 isFinalLap ? 'text-rose-300/80' : 'text-slate-400'
               }`}
             >
@@ -651,7 +601,7 @@ export function RaceHud({
           </div>
         </div>
 
-        <div className={`${isPortrait || isCompactLandscape ? 'h-8' : 'h-11'} w-px bg-white/18`} />
+        <div className={`${isPortrait ? 'h-8' : 'h-11'} w-px bg-white/18`} />
 
         <div className="text-center relative">
           {coinFloats.map((cf) => (
@@ -669,87 +619,16 @@ export function RaceHud({
             key={coinPopKey}
             className={`font-mono-num font-black leading-none text-amber-400 ${
               coinPopKey > 0 ? 'gkw-coin-pop' : ''
-            } ${isPortrait || isCompactLandscape ? 'text-2xl' : 'text-3xl md:text-4xl'}`}
+            } ${isPortrait ? 'text-2xl' : 'text-3xl md:text-4xl'}`}
           >
             {String(hud.coins).padStart(2, '0')}
-            <span className={`${isPortrait || isCompactLandscape ? 'text-sm' : 'text-lg md:text-xl'} text-amber-200/70`}>
+            <span className={`${isPortrait ? 'text-sm' : 'text-lg md:text-xl'} text-amber-200/70`}>
               /10
             </span>
           </div>
         </div>
       </div>
 
-      {/* Touch Controls for Mobile Portrait & Compact Landscape Screens */}
-      <div
-        className={`${
-          isPortrait || isCompactLandscape ? 'flex' : 'sm:hidden flex'
-        } fixed ${
-          isCompactLandscape ? 'bottom-3 left-3.5 right-3.5' : 'bottom-4 left-3.5 right-3.5'
-        } items-end justify-between pointer-events-none`}
-      >
-        <div className="flex gap-2.5 pointer-events-auto">
-          <button
-            type="button"
-            aria-label="左に曲がる"
-            onPointerDown={() => onTouchInput('left', true)}
-            onPointerUp={() => onTouchInput('left', false)}
-            onPointerLeave={() => onTouchInput('left', false)}
-            onPointerCancel={() => onTouchInput('left', false)}
-            className="w-15 h-15 rounded-2xl bg-slate-950/78 border border-white/25 text-white font-black text-2xl active:bg-sky-500/70"
-          >
-            ◀
-          </button>
-          <button
-            type="button"
-            aria-label="右に曲がる"
-            onPointerDown={() => onTouchInput('right', true)}
-            onPointerUp={() => onTouchInput('right', false)}
-            onPointerLeave={() => onTouchInput('right', false)}
-            onPointerCancel={() => onTouchInput('right', false)}
-            className="w-15 h-15 rounded-2xl bg-slate-950/78 border border-white/25 text-white font-black text-2xl active:bg-sky-500/70"
-          >
-            ▶
-          </button>
-        </div>
-
-        <div className="flex gap-2 pointer-events-auto items-end">
-          <button
-            type="button"
-            aria-label="ドリフト"
-            onPointerDown={() => onTouchInput('drift', true)}
-            onPointerUp={() => onTouchInput('drift', false)}
-            onPointerLeave={() => onTouchInput('drift', false)}
-            onPointerCancel={() => onTouchInput('drift', false)}
-            className="w-13 h-13 rounded-2xl bg-violet-500/88 text-white font-black text-[10px] active:bg-violet-400"
-          >
-            DRIFT
-          </button>
-          <button
-            type="button"
-            aria-label="アイテム使用"
-            onPointerDown={() => onTouchInput('item', true)}
-            onPointerUp={() => onTouchInput('item', false)}
-            className={`w-14 h-14 rounded-2xl font-black text-xs active:scale-95 transition-transform ${
-              goldenTimeLeft > 0
-                ? 'bg-amber-300 text-slate-950 shadow-[0_0_20px_rgba(250,204,21,0.9)]'
-                : 'bg-amber-400/92 text-slate-950'
-            }`}
-          >
-            {goldenTimeLeft > 0 ? '連打!' : 'ITEM'}
-          </button>
-          <button
-            type="button"
-            aria-label="アクセル"
-            onPointerDown={() => onTouchInput('forward', true)}
-            onPointerUp={() => onTouchInput('forward', false)}
-            onPointerLeave={() => onTouchInput('forward', false)}
-            onPointerCancel={() => onTouchInput('forward', false)}
-            className="w-16 h-16 rounded-2xl bg-sky-400/92 text-slate-950 font-black text-sm active:bg-sky-300"
-          >
-            GO
-          </button>
-        </div>
-      </div>
     </div>
   );
 }

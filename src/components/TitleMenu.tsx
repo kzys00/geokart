@@ -441,7 +441,7 @@ export function TitleMenu({
 
         {/* Bottom-right Controls hint */}
         <div className="pointer-events-none absolute bottom-5 right-6 hidden md:block text-xs font-semibold text-slate-300/80 tracking-wide">
-          WASD / 矢印 運転 · Shift ドリフト · Space アイテム · Esc ポーズ
+          WASD / 矢印 運転 · Space アイテム · Esc ポーズ
         </div>
       </div>
     </div>

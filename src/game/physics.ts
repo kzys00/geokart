@@ -407,10 +407,10 @@ export function stepKartPhysics(
     kart.slipstreamActive = false;
   }
 
-  // Steering input (snappy response & higher max lock for tight cornering!)
+  // Steering input (calm, smooth ramp for precise micro-adjustments without twitchiness)
   const steerInput = (input.left ? 1 : 0) - (input.right ? 1 : 0);
-  const smoothSteerTarget = steerInput * 0.68;
-  kart.steerAngle += (smoothSteerTarget - kart.steerAngle) * Math.min(1, dt * 18);
+  const smoothSteerTarget = steerInput * 0.56;
+  kart.steerAngle += (smoothSteerTarget - kart.steerAngle) * Math.min(1, dt * 10.5);
 
   // If spinning out, decelerate & spin visually without steering control
   if (kart.spinTimer > 0) {
@@ -458,50 +458,17 @@ export function stepKartPhysics(
 
   kart.speed = Math.max(-10, Math.min(maxSpd, kart.speed));
 
-  // Drift & 3-tier Mini-Turbo (Blue -> Orange -> Purple)
-  if (input.drift && kart.grounded && kart.speed > 13.5) {
-    if (!kart.drifting && steerInput !== 0) {
-      kart.drifting = true;
-      kart.driftDir = steerInput > 0 ? 1 : -1;
-      kart.driftCharge = 0;
-      kart.driftTier = 0;
-      kart.hopTimer = 0.16;
-    }
-    if (kart.drifting) {
-      const chargeRate = steerInput === kart.driftDir ? 1.35 : 0.72;
-      kart.driftCharge += dt * chargeRate;
-      if (kart.driftCharge >= 2.55) kart.driftTier = 3;
-      else if (kart.driftCharge >= 1.45) kart.driftTier = 2;
-      else if (kart.driftCharge >= 0.65) kart.driftTier = 1;
-    }
-  } else if (kart.drifting) {
-    // Released drift: trigger Mini-Turbo!
-    if (kart.driftTier > 0) {
-      const releasedTier = kart.driftTier as 1 | 2 | 3;
-      const tierDur = releasedTier === 3 ? 1.65 : releasedTier === 2 ? 1.1 : 0.65;
-      const tierStr = releasedTier === 3 ? 1.34 : releasedTier === 2 ? 1.24 : 1.15;
-      kart.boostTimer = Math.max(kart.boostTimer, tierDur);
-      kart.boostStrength = Math.max(kart.boostStrength, tierStr);
-      cb?.onDriftBoost?.(kart, releasedTier);
-    }
-    kart.drifting = false;
-    kart.driftDir = 0;
-    kart.driftCharge = 0;
-    kart.driftTier = 0;
-  }
+  // Drift removed: keep drift fields reset and always apply calm standard steering
+  kart.drifting = false;
+  kart.driftDir = 0;
+  kart.driftCharge = 0;
+  kart.driftTier = 0;
 
-  // Speed-sensitive ultra-grippy steering & crisp drift carving
+  // Speed-sensitive calm, predictable steering
   const speedRatio = Math.min(1, Math.abs(kart.speed) / stats.maxSpeed);
   const reverseSign = kart.speed >= -0.2 ? 1 : -1;
-  const speedDamp = 0.72 + 0.28 * (1 - speedRatio * 0.28);
-  let turnRate = 0;
-
-  if (kart.drifting) {
-    const baseTurn = kart.driftDir * 0.8 + steerInput * 0.62;
-    turnRate = baseTurn * stats.handling * 1.32 * steerSensitivity;
-  } else {
-    turnRate = steerInput * stats.handling * speedDamp * steerSensitivity * reverseSign;
-  }
+  const speedDamp = 0.6 + 0.4 * (1 - speedRatio * 0.42);
+  const turnRate = steerInput * stats.handling * speedDamp * steerSensitivity * reverseSign;
   const activeTurnScale = Math.abs(kart.speed) < 0.6 ? 0 : Math.min(1, Math.abs(kart.speed) / 4.2);
   kart.heading = normalizeAngle(kart.heading + turnRate * activeTurnScale * dt * (kart.gliding ? stats.airControl : 1));
 
@@ -510,7 +477,7 @@ export function stepKartPhysics(
   const forwardZ = Math.cos(kart.heading);
   const targetVx = forwardX * kart.speed;
   const targetVz = forwardZ * kart.speed;
-  const lateralGrip = kart.drifting ? 8.2 : 14.5;
+  const lateralGrip = 14.5;
   const lerp = Math.min(1, dt * lateralGrip);
   kart.vx += (targetVx - kart.vx) * lerp;
   kart.vz += (targetVz - kart.vz) * lerp;

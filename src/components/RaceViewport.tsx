@@ -62,13 +62,6 @@ interface RaceViewportProps {
   cameraMode: CameraMode;
   spectateTargetId: string;
   recorderHandleRef: React.MutableRefObject<RaceRecorderHandle | null>;
-  touchStateRef: React.MutableRefObject<{
-    left: boolean;
-    right: boolean;
-    forward: boolean;
-    drift: boolean;
-    itemJustPressed: boolean;
-  }>;
   onHudUpdate: (hud: RaceHudState) => void;
   onRaceFinish: (results: RaceResultEntry[], replay: ReplayRecording) => void;
   onSendNet: (msg: NetMessage) => void;
@@ -96,7 +89,6 @@ export function RaceViewport({
   cameraMode,
   spectateTargetId,
   recorderHandleRef,
-  touchStateRef,
   onHudUpdate,
   onRaceFinish,
   onSendNet,
@@ -459,7 +451,7 @@ export function RaceViewport({
           target.speed = msg.speed;
           target.steerAngle = msg.steerAngle;
           target.gliding = msg.gliding;
-          target.driftTier = msg.driftTier;
+          target.driftTier = 0;
           target.boostTimer = msg.boostTimer;
           target.starTimer = msg.starTimer;
           target.spinTimer = msg.spinTimer;
@@ -632,7 +624,7 @@ export function RaceViewport({
             targetKart.heading = sk.heading;
             targetKart.speed = sk.speed;
             targetKart.steerAngle = sk.steerAngle;
-            targetKart.driftTier = sk.driftTier;
+            targetKart.driftTier = 0;
             targetKart.boostTimer = sk.boostActive ? 0.5 : 0;
             targetKart.starTimer = sk.starActive ? 0.5 : 0;
             targetKart.spinTimer = sk.spinActive ? 0.5 : 0;
@@ -647,7 +639,7 @@ export function RaceViewport({
               f.visible = sk.boostActive || sk.starActive || sk.slipstreamActive;
             });
             rig.starHalo.visible = sk.starActive;
-            rig.driftSparks.visible = sk.driftTier > 0;
+            rig.driftSparks.visible = false;
           }
         }
 
@@ -713,19 +705,15 @@ export function RaceViewport({
 
       if (!pausedRef.current) {
         const b = settingsRef.current.bindings;
-        const touch = touchStateRef.current;
         const localInput: InputState = {
-          forward:
-            keys.has(b.accelerate) || keys.has('ArrowUp') || keys.has('KeyW') || touch.forward,
+          forward: keys.has(b.accelerate) || keys.has('ArrowUp') || keys.has('KeyW'),
           backward: keys.has(b.brake) || keys.has('ArrowDown') || keys.has('KeyS'),
-          left: keys.has(b.left) || keys.has('ArrowLeft') || keys.has('KeyA') || touch.left,
-          right: keys.has(b.right) || keys.has('ArrowRight') || keys.has('KeyD') || touch.right,
-          drift:
-            keys.has(b.drift) || keys.has('ShiftLeft') || keys.has('ShiftRight') || touch.drift,
-          itemJustPressed: itemEdge || touch.itemJustPressed,
+          left: keys.has(b.left) || keys.has('ArrowLeft') || keys.has('KeyA'),
+          right: keys.has(b.right) || keys.has('ArrowRight') || keys.has('KeyD'),
+          drift: false,
+          itemJustPressed: itemEdge,
         };
         itemEdge = false;
-        touch.itemJustPressed = false;
 
         if (countdownTimer > -0.75) {
           countdownTimer -= dt;
@@ -786,13 +774,6 @@ export function RaceViewport({
           replayBuffer.record(elapsedMs / 1000, karts);
 
           const simCallbacks = {
-            onDriftBoost: (k: KartState, tier: 1 | 2 | 3) => {
-              if (k.isLocal) {
-                soundEngine.playBoost(tier);
-                const burstColor = tier === 3 ? 0xc084fc : tier === 2 ? 0xfb923c : 0x38bdf8;
-                spawnSparkles(k.x, k.y, k.z, burstColor, 6 + tier * 2);
-              }
-            },
             onRampLaunch: (k: KartState) => {
               if (k.isLocal) {
                 soundEngine.playClick();
@@ -958,8 +939,8 @@ export function RaceViewport({
         soundEngine.updateEngine(
           Math.abs(localKart.speed) / 41,
           countdownTimer <= 0 && !pausedRef.current,
-          localKart.drifting,
-          localKart.driftTier
+          false,
+          0
         );
 
         // Animate 3D kart rigs
@@ -1047,11 +1028,7 @@ export function RaceViewport({
             sAttr.needsUpdate = true;
           }
 
-          rig.driftSparks.visible = k.drifting && k.driftTier > 0;
-          if (rig.driftSparks.visible) {
-            const c = k.driftTier === 3 ? 0xc084fc : k.driftTier === 2 ? 0xfb923c : 0x38bdf8;
-            rig.sparkMats.forEach((m) => m.color.setHex(c));
-          }
+          rig.driftSparks.visible = false;
 
           rig.gliderGroup.visible = false;
 
@@ -1234,7 +1211,7 @@ export function RaceViewport({
             speed: localKart.speed,
             steerAngle: localKart.steerAngle,
             gliding: localKart.gliding,
-            driftTier: localKart.driftTier,
+            driftTier: 0,
             boostTimer: localKart.boostTimer,
             starTimer: localKart.starTimer,
             spinTimer: localKart.spinTimer,
@@ -1302,7 +1279,7 @@ export function RaceViewport({
             rocketState: localKart.rocketState,
             rocketFxTimer: localKart.rocketFxTimer,
             gliding: localKart.gliding,
-            driftTier: localKart.driftTier,
+            driftTier: 0,
             wrongWay: localKart.wrongWay,
             elapsedMs,
             localFinished: localKart.finished,
@@ -1386,7 +1363,6 @@ export function RaceViewport({
     localPlayerId,
     players,
     registerNetHandler,
-    touchStateRef,
     recorderHandleRef,
   ]);
 

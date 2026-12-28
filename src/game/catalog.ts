@@ -26,7 +26,7 @@ export const CPU_NAMES = [
   'KAZE',
   'SOLAR',
   'NOVA',
-  'DRIFT',
+  'APEX',
   'VOLT',
   'AERO',
   'BLAZE',
@@ -300,10 +300,10 @@ export function computeKartPhysics(
   return {
     maxSpeed: 37.2 + (bars.speed - 1) * 1.95,        // ~37.2 .. 45.0 m/s (134 .. 162 km/h)
     accel: 14.5 + (bars.accel - 1) * 2.15,           // snappy low-to-mid surge
-    handling: 2.1 + (bars.handling - 1) * 0.34,      // agile apex-carving steering
+    handling: 1.48 + (bars.handling - 1) * 0.24,     // calm, stable baseline steering
     weight: bars.weight,                              // 1.0 .. 5.0
     grip: 0.66 + (bars.grip - 1) * 0.08,             // strong corner & off-road retention
-    airControl: 1.05 + (bars.handling - 2.5) * 0.1,
+    airControl: 0.85 + (bars.handling - 2.5) * 0.08,
   };
 }
 

@@ -168,7 +168,7 @@ export function evaluateGeminiStrategy(
 }
 
 /**
- * Compute smooth, safe post-finish Autopilot steering/drift inputs.
+ * Compute smooth, safe post-finish Autopilot steering inputs.
  */
 export function computeGeminiAutopilotInput(
   kart: KartState,
@@ -200,7 +200,6 @@ export function computeGeminiAutopilotInput(
   }
 
   // Keep lateral buffer from nearby active racers so autopilot never blocks them
-  const nearestSelf = findNearestIndexLocal(track, kart.x, kart.z, kart.waypointIdx);
   for (const other of allKarts) {
     if (other.id === kart.id || other.finished) continue;
     const dist = Math.hypot(other.x - kart.x, other.z - kart.z);
@@ -226,7 +225,7 @@ export function computeGeminiAutopilotInput(
     backward: false,
     left: diff > 0.065,
     right: diff < -0.065,
-    drift: Math.abs(diff) > 0.48 && Math.abs(nearestSelf.signedOffset) < maxLane * 0.88 && kart.speed > 21,
+    drift: false,
     itemJustPressed: false,
   };
 }
@@ -307,9 +306,6 @@ export function computeGeminiCpuInput(
   const desiredHeading = Math.atan2(tx - kart.x, tz - kart.z);
   const diff = normalizeAngle(desiredHeading - kart.heading);
 
-  const sharpTurn = Math.abs(diff) > 0.3 || upcoming.absPeak > 0.022;
-  const shouldDrift = difficulty !== 'easy' && sharpTurn && kart.speed > 18 && kart.grounded && Math.abs(diff) > 0.19;
-
   // Smart context-aware item usage
   const agg = strategy.itemAggression;
   let itemJustPressed = false;
@@ -375,7 +371,7 @@ export function computeGeminiCpuInput(
     backward: false,
     left: diff > 0.068,
     right: diff < -0.068,
-    drift: shouldDrift,
+    drift: false,
     itemJustPressed,
   };
 }

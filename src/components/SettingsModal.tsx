@@ -51,13 +51,13 @@ export function SettingsModal({ settings, onChange, onClose }: SettingsModalProp
 
         <label className="flex flex-col gap-2 text-sm font-bold text-slate-200">
           <div className="flex justify-between">
-            <span>ハンドル感度</span>
+            <span>ハンドル感度（標準 1.0x）</span>
             <span className="font-mono-num text-amber-300">{settings.steerSensitivity.toFixed(1)}x</span>
           </div>
           <input
             type="range"
-            min={0.6}
-            max={1.6}
+            min={0.5}
+            max={1.5}
             step={0.1}
             value={settings.steerSensitivity}
             onChange={(e) => onChange({ ...settings, steerSensitivity: Number(e.target.value) })}
@@ -69,7 +69,6 @@ export function SettingsModal({ settings, onChange, onClose }: SettingsModalProp
           <div className="font-bold text-white mb-0.5">操作方法</div>
           <div>アクセル: W / ↑　ブレーキ: S / ↓</div>
           <div>ハンドル: A・D / ←・→</div>
-          <div>ドリフト (ミニターボ): Shift</div>
           <div>アイテム使用: Space / E</div>
           <div>ポーズ: Esc / P　ミュート: M</div>
         </div>

@@ -235,13 +235,6 @@ export default function App() {
 
   const peerManagerRef = useRef<PeerRoomManager | null>(null);
   const raceNetHandlerRef = useRef<((msg: NetMessage) => void) | null>(null);
-  const touchStateRef = useRef({
-    left: false,
-    right: false,
-    forward: false,
-    drift: false,
-    itemJustPressed: false,
-  });
 
   const registerNetHandler = useCallback((fn: (msg: NetMessage) => void) => {
     raceNetHandlerRef.current = fn;
@@ -518,17 +511,6 @@ export default function App() {
     });
   };
 
-  const handleTouchInput = (
-    key: 'left' | 'right' | 'forward' | 'drift' | 'item',
-    pressed: boolean
-  ) => {
-    if (key === 'item') {
-      if (pressed) touchStateRef.current.itemJustPressed = true;
-    } else {
-      touchStateRef.current[key] = pressed;
-    }
-  };
-
   return (
     <div className="w-screen h-[100dvh] overflow-hidden bg-slate-950 text-slate-50 relative">
       {screen === 'title' && (
@@ -600,7 +582,6 @@ export default function App() {
             cameraMode={cameraMode}
             spectateTargetId={spectateTargetId}
             recorderHandleRef={recorderHandleRef}
-            touchStateRef={touchStateRef}
             onHudUpdate={setHud}
             onRaceFinish={async (res, replay) => {
               if (recorderHandleRef.current?.isRecording()) {
@@ -662,7 +643,6 @@ export default function App() {
               onToggleRecord={handleToggleRecord}
               onToggleMute={handleToggleMute}
               onPause={() => setScreen('paused')}
-              onTouchInput={handleTouchInput}
             />
           )}
         </>
