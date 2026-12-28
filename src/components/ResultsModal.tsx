@@ -114,8 +114,8 @@ export function ResultsModal({
   const localRow = sortedRows.find((r) => r.isLocal);
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/66 backdrop-blur-md p-4 sm:p-6 md:p-10 overflow-y-auto gkw-scroll">
-      <div className="w-full max-w-3xl max-h-[92vh] rounded-3xl bg-slate-900/86 backdrop-blur-xl border border-white/18 shadow-[0_28px_80px_rgba(2,6,23,0.72)] p-6 sm:p-8 md:p-10 flex flex-col gap-5 sm:gap-7 overflow-hidden">
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/62 backdrop-blur-md p-5 sm:p-7 md:p-10 overflow-y-auto gkw-scroll gkw-modal-backdrop">
+      <div className="w-full max-w-3xl max-h-[92vh] rounded-3xl gkw-glass p-6 sm:p-8 md:p-10 flex flex-col gap-5 sm:gap-7 overflow-hidden gkw-modal-pop">
         <div className="flex items-start justify-between gap-4 shrink-0">
           <div className="flex flex-col gap-1.5">
             <div className="text-[11px] sm:text-xs font-black tracking-[0.2em] text-sky-300/90 uppercase">
@@ -330,7 +330,7 @@ export function ResultsModal({
                 type="button"
                 data-start="true"
                 onClick={onNextGpCourse}
-                className="h-12 px-5 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-sm md:text-base flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-lg"
+                className="h-12 px-5 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-sm md:text-base flex items-center justify-center gap-2 cursor-pointer shadow-lg gkw-btn"
               >
                 次のコースへ
                 <ArrowRight className="w-4 h-4" />
@@ -346,7 +346,7 @@ export function ResultsModal({
                 type="button"
                 data-start="true"
                 onClick={onPlayAgain}
-                className="h-12 px-5 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-sm md:text-base flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-lg"
+                className="h-12 px-5 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-sm md:text-base flex items-center justify-center gap-2 cursor-pointer shadow-lg gkw-btn"
               >
                 <RotateCcw className="w-4 h-4" />
                 もういちど
@@ -357,7 +357,7 @@ export function ResultsModal({
           <button
             type="button"
             onClick={onReturnGarage}
-            className="h-12 px-5 rounded-2xl bg-sky-500/90 hover:bg-sky-400 text-slate-950 font-black text-sm md:text-base flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            className="h-12 px-5 rounded-2xl bg-sky-400/92 hover:bg-sky-300 text-slate-950 font-black text-sm md:text-base flex items-center justify-center gap-2 cursor-pointer gkw-btn"
           >
             <Map className="w-4 h-4" />
             コース選択へ
@@ -366,7 +366,7 @@ export function ResultsModal({
           <button
             type="button"
             onClick={onBackTitle}
-            className="h-12 px-5 rounded-2xl bg-white/10 hover:bg-white/16 border border-white/15 text-white font-bold text-sm md:text-base flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            className="h-12 px-5 rounded-2xl bg-white/10 hover:bg-white/18 border border-white/15 text-white font-bold text-sm md:text-base flex items-center justify-center gap-2 cursor-pointer gkw-btn"
           >
             <Home className="w-4 h-4" />
             タイトルへ
@@ -391,15 +391,15 @@ export function PauseModal({
   onBackTitle: () => void;
 }) {
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/68 backdrop-blur-md p-5 sm:p-6 overflow-y-auto gkw-scroll">
-      <div className="w-full max-w-sm rounded-3xl bg-slate-900/92 border border-white/15 p-7 sm:p-8 shadow-2xl flex flex-col gap-3.5">
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/62 backdrop-blur-md p-5 sm:p-7 overflow-y-auto gkw-scroll gkw-modal-backdrop">
+      <div className="w-full max-w-sm rounded-3xl gkw-glass p-7 sm:p-8 flex flex-col gap-3.5 gkw-modal-pop">
         <h2 className="font-display text-3xl font-black text-center text-white mb-2 tracking-wide">
           PAUSED
         </h2>
         <button
           type="button"
           onClick={onResume}
-          className="h-12 px-5 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black flex items-center justify-center gap-2 cursor-pointer"
+          className="h-12 px-5 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black flex items-center justify-center gap-2 cursor-pointer gkw-btn shadow-lg"
         >
           <Play className="w-5 h-5 fill-slate-950" />
           レース再開
@@ -408,7 +408,7 @@ export function PauseModal({
           <button
             type="button"
             onClick={onRestart}
-            className="h-11 px-5 rounded-2xl bg-white/10 hover:bg-white/16 border border-white/10 text-white font-bold flex items-center justify-center gap-2 cursor-pointer"
+            className="h-11 px-5 rounded-2xl bg-white/10 hover:bg-white/18 border border-white/14 text-white font-bold flex items-center justify-center gap-2 cursor-pointer gkw-btn"
           >
             <RotateCcw className="w-4 h-4" />
             最初からリスタート
@@ -417,7 +417,7 @@ export function PauseModal({
         <button
           type="button"
           onClick={onReturnGarage}
-          className="h-11 px-5 rounded-2xl bg-white/10 hover:bg-white/16 border border-white/10 text-white font-bold flex items-center justify-center gap-2 cursor-pointer"
+          className="h-11 px-5 rounded-2xl bg-white/10 hover:bg-white/18 border border-white/14 text-white font-bold flex items-center justify-center gap-2 cursor-pointer gkw-btn"
         >
           <Map className="w-4 h-4" />
           コース選択へ
@@ -425,7 +425,7 @@ export function PauseModal({
         <button
           type="button"
           onClick={onBackTitle}
-          className="h-11 px-5 rounded-2xl bg-slate-950/80 border border-white/15 text-slate-300 hover:text-white font-bold flex items-center justify-center gap-2 cursor-pointer"
+          className="h-11 px-5 rounded-2xl bg-slate-950/65 hover:bg-slate-900/80 border border-white/15 text-slate-300 hover:text-white font-bold flex items-center justify-center gap-2 cursor-pointer gkw-btn"
         >
           <Home className="w-4 h-4" />
           タイトルへ戻る

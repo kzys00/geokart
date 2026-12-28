@@ -220,15 +220,15 @@ export function RaceViewport({
     pmrem.dispose();
 
     const hemi = new THREE.HemisphereLight(
-      tod === 'night' ? '#7dd3fc' : tod === 'sunset' ? '#fde68a' : '#dbeafe',
-      tod === 'night' ? '#1e293b' : '#4b5c66',
-      tod === 'night' ? 0.85 : 0.9
+      tod === 'night' ? '#93c5fd' : tod === 'sunset' ? '#fde68a' : '#e0f2fe',
+      tod === 'night' ? '#1e293b' : tod === 'sunset' ? '#6b4f47' : '#556873',
+      tod === 'night' ? 0.92 : tod === 'sunset' ? 0.95 : 1.02
     );
     const key = new THREE.DirectionalLight(
-      tod === 'night' ? '#93c5fd' : tod === 'sunset' ? '#fdba74' : '#fff7e6',
-      tod === 'night' ? 1.0 : 1.38
+      tod === 'night' ? '#bfdbfe' : tod === 'sunset' ? '#fdba74' : '#fffaf0',
+      tod === 'night' ? 0.95 : tod === 'sunset' ? 1.32 : 1.42
     );
-    key.position.set(110, tod === 'sunset' ? 85 : 180, 95);
+    key.position.set(110, tod === 'sunset' ? 85 : 185, 95);
     if (!isSoftwareGl) {
       key.castShadow = true;
       key.shadow.mapSize.set(1024, 1024);
@@ -286,6 +286,103 @@ export function RaceViewport({
     }
     slipGroup.visible = false;
     scene.add(slipGroup);
+
+    // Lightweight transient 3D FX system (expanding rings, sparkles, finish confetti)
+    const fxRingGeo = new THREE.RingGeometry(0.65, 1.0, 24);
+    fxRingGeo.rotateX(-Math.PI / 2);
+    const fxSparkGeo = new THREE.OctahedronGeometry(0.26, 0);
+    const fxConfettiGeo = new THREE.PlaneGeometry(0.42, 0.24);
+    const fxMaterials: THREE.Material[] = [];
+    const activeFx: Array<{
+      mesh: THREE.Mesh;
+      vx: number;
+      vy: number;
+      vz: number;
+      rotV: number;
+      age: number;
+      maxAge: number;
+      kind: 'ring' | 'spark' | 'confetti';
+      maxRadius?: number;
+      mat: THREE.MeshBasicMaterial;
+    }> = [];
+
+    const spawnBurstRing = (x: number, y: number, z: number, colorHex: number, maxRadius = 4.2) => {
+      if (activeFx.length > 90) return;
+      const mat = new THREE.MeshBasicMaterial({
+        color: colorHex,
+        transparent: true,
+        opacity: 0.9,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      fxMaterials.push(mat);
+      const mesh = new THREE.Mesh(fxRingGeo, mat);
+      mesh.position.set(x, y + 0.18, z);
+      mesh.scale.setScalar(0.35);
+      scene.add(mesh);
+      activeFx.push({ mesh, vx: 0, vy: 0, vz: 0, rotV: 0, age: 0, maxAge: 0.42, kind: 'ring', maxRadius, mat });
+    };
+
+    const spawnSparkles = (x: number, y: number, z: number, colorHex: number, count = 8) => {
+      for (let i = 0; i < count; i++) {
+        if (activeFx.length > 105) break;
+        const mat = new THREE.MeshBasicMaterial({
+          color: colorHex,
+          transparent: true,
+          opacity: 0.95,
+          depthWrite: false,
+        });
+        fxMaterials.push(mat);
+        const mesh = new THREE.Mesh(fxSparkGeo, mat);
+        const a = (i / count) * Math.PI * 2 + Math.random() * 0.5;
+        const spd = 2.6 + Math.random() * 3.8;
+        mesh.position.set(x, y + 0.9, z);
+        scene.add(mesh);
+        activeFx.push({
+          mesh,
+          vx: Math.cos(a) * spd,
+          vy: 3.2 + Math.random() * 4.2,
+          vz: Math.sin(a) * spd,
+          rotV: 5 + Math.random() * 6,
+          age: 0,
+          maxAge: 0.48 + Math.random() * 0.25,
+          kind: 'spark',
+          mat,
+        });
+      }
+    };
+
+    const spawnConfetti = (x: number, y: number, z: number) => {
+      const palette = [0xfde047, 0x38bdf8, 0xf472b6, 0x4ade80, 0xfb923c, 0xffffff];
+      for (let i = 0; i < 34; i++) {
+        if (activeFx.length > 130) break;
+        const mat = new THREE.MeshBasicMaterial({
+          color: palette[i % palette.length],
+          transparent: true,
+          opacity: 1,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        });
+        fxMaterials.push(mat);
+        const mesh = new THREE.Mesh(fxConfettiGeo, mat);
+        const a = Math.random() * Math.PI * 2;
+        const spd = 3.5 + Math.random() * 8.5;
+        mesh.position.set(x, y + 1.8 + Math.random() * 2.0, z);
+        mesh.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, 0);
+        scene.add(mesh);
+        activeFx.push({
+          mesh,
+          vx: Math.cos(a) * spd,
+          vy: 8.5 + Math.random() * 8.0,
+          vz: Math.sin(a) * spd,
+          rotV: 4 + Math.random() * 8,
+          age: 0,
+          maxAge: 1.8 + Math.random() * 0.8,
+          kind: 'confetti',
+          mat,
+        });
+      }
+    };
 
     const boxMeshes = new Map<string, THREE.Group>();
     for (const b of boxes) {
@@ -419,6 +516,8 @@ export function RaceViewport({
     let rocketWindowHold = 0;
     let elapsedMs = 0;
     let finalLapBannerTimer = 0;
+    let lapBannerTimer = 0;
+    let lapBannerText = '';
     let resultsTriggered = false;
     let resultsScheduled = false;
     let firstFinishElapsedSec: number | null = null;
@@ -683,17 +782,29 @@ export function RaceViewport({
 
           elapsedMs += dt * 1000;
           if (finalLapBannerTimer > 0) finalLapBannerTimer = Math.max(0, finalLapBannerTimer - dt);
+          if (lapBannerTimer > 0) lapBannerTimer = Math.max(0, lapBannerTimer - dt);
           replayBuffer.record(elapsedMs / 1000, karts);
 
           const simCallbacks = {
             onDriftBoost: (k: KartState, tier: 1 | 2 | 3) => {
-              if (k.isLocal) soundEngine.playBoost(tier);
+              if (k.isLocal) {
+                soundEngine.playBoost(tier);
+                const burstColor = tier === 3 ? 0xc084fc : tier === 2 ? 0xfb923c : 0x38bdf8;
+                spawnSparkles(k.x, k.y, k.z, burstColor, 6 + tier * 2);
+              }
             },
             onRampLaunch: (k: KartState) => {
-              if (k.isLocal) soundEngine.playClick();
+              if (k.isLocal) {
+                soundEngine.playClick();
+                spawnBurstRing(k.x, k.y, k.z, 0x38bdf8, 3.6);
+              }
             },
             onLandingBoost: (k: KartState) => {
-              if (k.isLocal) soundEngine.playBoost(2);
+              if (k.isLocal) {
+                soundEngine.playBoost(2);
+                spawnBurstRing(k.x, k.y, k.z, 0x38bdf8, 5.2);
+                spawnSparkles(k.x, k.y, k.z, 0x7dd3fc, 10);
+              }
             },
             onSpinHit: (k: KartState) => {
               if (k.isLocal) soundEngine.playHit();
@@ -708,15 +819,20 @@ export function RaceViewport({
               if (k.isLocal) {
                 const isFinal = newLap === roomSettings.laps && roomSettings.laps > 1;
                 soundEngine.playLapAdvance(isFinal);
+                lapBannerTimer = 2.15;
+                lapBannerText = isFinal ? 'FINAL LAP!' : `LAP ${newLap}`;
                 if (isFinal) {
                   finalLapBannerTimer = 2.6;
                   soundEngine.setBgmMode('race_final');
                 }
               }
             },
-            onFinish: () => {
+            onFinish: (k?: KartState) => {
               if (firstFinishElapsedSec === null) {
                 firstFinishElapsedSec = elapsedMs / 1000;
+              }
+              if (k?.isLocal) {
+                spawnConfetti(k.x, k.y, k.z);
               }
               updateRaceRankings(karts);
             },
@@ -785,7 +901,11 @@ export function RaceViewport({
               onSendNetRef.current({ type: 'item_box_taken', boxId });
             },
             (coinId, k) => {
-              if (k.isLocal) soundEngine.playCoin();
+              if (k.isLocal) {
+                soundEngine.playCoin();
+                spawnBurstRing(k.x, k.y, k.z, 0xfde047, 3.0);
+                spawnSparkles(k.x, k.y, k.z, 0xfacc15, 7);
+              }
               onSendNetRef.current({ type: 'coin_taken', coinId });
             }
           );
@@ -982,17 +1102,57 @@ export function RaceViewport({
           }
         }
 
-        // Camera Director: Portrait-adaptive FOV + Chase / Overhead / Dynamic + Focus Racer!
+        // Update transient 3D FX (expanding rings, sparkles, confetti)
+        for (let i = activeFx.length - 1; i >= 0; i--) {
+          const fx = activeFx[i];
+          fx.age += dt;
+          if (fx.age >= fx.maxAge) {
+            scene.remove(fx.mesh);
+            fx.mat.dispose();
+            activeFx.splice(i, 1);
+            continue;
+          }
+          const t = fx.age / fx.maxAge;
+          if (fx.kind === 'ring') {
+            const rad = 0.4 + (fx.maxRadius ?? 4.0) * (1 - Math.pow(1 - t, 3));
+            fx.mesh.scale.setScalar(rad);
+            fx.mat.opacity = 0.85 * (1 - t);
+          } else if (fx.kind === 'spark') {
+            fx.vy -= 12 * dt;
+            fx.mesh.position.x += fx.vx * dt;
+            fx.mesh.position.y += fx.vy * dt;
+            fx.mesh.position.z += fx.vz * dt;
+            fx.mesh.rotation.x += fx.rotV * dt;
+            fx.mesh.rotation.y += fx.rotV * 0.7 * dt;
+            fx.mesh.scale.setScalar(Math.max(0.1, 1 - t * 0.9));
+            fx.mat.opacity = 1 - t;
+          } else {
+            fx.vy -= 11 * dt;
+            fx.mesh.position.x += (fx.vx + Math.sin(tNow * 6 + i) * 1.4) * dt;
+            fx.mesh.position.y = Math.max(0.1, fx.mesh.position.y + fx.vy * dt);
+            fx.mesh.position.z += fx.vz * dt;
+            fx.mesh.rotation.x += fx.rotV * dt;
+            fx.mesh.rotation.z += fx.rotV * 0.8 * dt;
+            fx.mat.opacity = t > 0.7 ? (1 - t) / 0.3 : 1;
+          }
+        }
+
+        // Camera Director: Portrait-adaptive FOV + smooth 48->54 degree boost widening!
         const vp = getViewportSize();
         const focusKart = karts.find((k) => k.id === spectateIdRef.current) ?? localKart;
         const mode = cameraModeRef.current;
         const spdRatio = Math.min(1, Math.max(0, focusKart.speed / 46));
+        const isBoostFov =
+          focusKart.boostTimer > 0 ||
+          focusKart.starTimer > 0 ||
+          Boolean(focusKart.slipstreamActive) ||
+          (focusKart.rocketState === 'boost' && (focusKart.rocketFxTimer ?? 0) > 0);
         const portraitFovBonus = vp.isPortrait ? 12 : 0;
         const modeFov =
           mode === 'overhead'
             ? 50 + portraitFovBonus
-            : 46 + portraitFovBonus + spdRatio * 3.5 + (focusKart.boostTimer > 0 || focusKart.starTimer > 0 || focusKart.slipstreamActive ? 2.8 : 0);
-        camera.fov += (modeFov - camera.fov) * Math.min(1, dt * 5);
+            : 48 + portraitFovBonus + spdRatio * 1.4 + (isBoostFov ? 4.8 : 0);
+        camera.fov += (modeFov - camera.fov) * Math.min(1, dt * 6);
         camera.updateProjectionMatrix();
 
         if (mode === 'overhead') {
@@ -1125,6 +1285,8 @@ export function RaceViewport({
             lap: Math.min(roomSettings.laps, localKart.lap),
             totalLaps: roomSettings.laps,
             finalLapBannerTimer,
+            lapBannerTimer,
+            lapBannerText,
             coins: localKart.coins,
             speedKmh: Math.max(0, Math.abs(localKart.speed) * 3.6),
             itemSlot1: localKart.itemSlot1,
@@ -1197,6 +1359,13 @@ export function RaceViewport({
       soundEngine.updateEngine(0, false, false, 0);
       slipGeo.dispose();
       slipMat.dispose();
+      for (const fx of activeFx) {
+        scene.remove(fx.mesh);
+      }
+      fxRingGeo.dispose();
+      fxSparkGeo.dispose();
+      fxConfettiGeo.dispose();
+      fxMaterials.forEach((m) => m.dispose());
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);

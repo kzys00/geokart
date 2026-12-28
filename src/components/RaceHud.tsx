@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Camera, Pause, Square, Video, Volume2, VolumeX, Wind } from 'lucide-react';
 import type {
   BuiltTrackData,
@@ -81,6 +81,32 @@ export function RaceHud({
   onTouchInput,
 }: RaceHudProps) {
   const [showCamPanel, setShowCamPanel] = useState(false);
+  const [coinPopKey, setCoinPopKey] = useState(0);
+  const [coinFloats, setCoinFloats] = useState<Array<{ id: number; label: string }>>([]);
+  const prevCoinsRef = useRef(hud.coins);
+  const [lockFlashKey, setLockFlashKey] = useState(0);
+  const prevRouletteRef = useRef(hud.rouletteActive);
+
+  useEffect(() => {
+    if (hud.coins > prevCoinsRef.current) {
+      const diff = hud.coins - prevCoinsRef.current;
+      const fid = Date.now() + Math.random();
+      setCoinPopKey((k) => k + 1);
+      setCoinFloats((prev) => [...prev.slice(-2), { id: fid, label: `+${diff}` }]);
+      window.setTimeout(() => {
+        setCoinFloats((prev) => prev.filter((item) => item.id !== fid));
+      }, 720);
+    }
+    prevCoinsRef.current = hud.coins;
+  }, [hud.coins]);
+
+  useEffect(() => {
+    if (prevRouletteRef.current && !hud.rouletteActive && hud.itemSlot1) {
+      setLockFlashKey((k) => k + 1);
+    }
+    prevRouletteRef.current = hud.rouletteActive;
+  }, [hud.rouletteActive, hud.itemSlot1]);
+
   const [isPortrait, setIsPortrait] = useState(() =>
     typeof window !== 'undefined' ? window.innerHeight > window.innerWidth : false
   );
@@ -116,6 +142,8 @@ export function RaceHud({
   const isFinalLap = hud.lap >= hud.totalLaps && hud.totalLaps > 1;
   const remainingRacers = Math.max(0, hud.totalRacers - hud.finishedCount);
   const showDirectorControls = showCamPanel || isRecording || hud.waitingForFinishers;
+  const lapBannerActive =
+    (hud.lapBannerTimer ?? 0) > 0 && hud.countdown < 0 && !hud.localFinished && !!hud.lapBannerText;
 
   const minimapData = useMemo(() => {
     if (!track) return null;
@@ -222,35 +250,46 @@ export function RaceHud({
         </div>
 
         <div
-          className={`rounded-full flex items-center justify-center relative ${
+          className={`rounded-full flex items-center justify-center relative overflow-hidden ${
             isPortrait ? 'w-18 h-18' : 'w-24 h-24'
           }`}
           style={{
             background:
               goldenTimeLeft > 0
-                ? 'radial-gradient(circle at 32% 25%, #f59e0b 0%, #78350f 85%)'
-                : 'radial-gradient(circle at 32% 25%, #52525b 0%, #0f172a 75%)',
-            border: goldenTimeLeft > 0 ? '4px solid #fde047' : '3.5px solid #64748b',
+                ? 'radial-gradient(circle at 32% 25%, rgba(245,158,11,0.92) 0%, rgba(120,53,15,0.88) 85%)'
+                : 'radial-gradient(circle at 32% 25%, rgba(71,85,105,0.72) 0%, rgba(15,23,42,0.82) 78%)',
+            backdropFilter: 'blur(12px)',
+            WebkitBackdropFilter: 'blur(12px)',
+            border: goldenTimeLeft > 0 ? '3.5px solid #fde047' : '1.5px solid rgba(255,255,255,0.24)',
             boxShadow:
               goldenTimeLeft > 0
-                ? '0 0 28px rgba(250,204,21,0.85), 0 8px 18px rgba(0,0,0,0.65)'
+                ? '0 0 28px rgba(250,204,21,0.8), 0 10px 24px rgba(0,0,0,0.45)'
                 : hud.boostActive
-                  ? '0 0 24px rgba(56,189,248,0.8), 0 8px 18px rgba(0,0,0,0.65)'
-                  : '0 8px 18px rgba(0,0,0,0.68)',
+                  ? '0 0 24px rgba(56,189,248,0.72), 0 10px 24px rgba(0,0,0,0.45)'
+                  : '0 10px 24px rgba(2,6,23,0.48), inset 0 1px 0 rgba(255,255,255,0.18)',
           }}
         >
+          {hud.rouletteActive && (
+            <div className="absolute inset-0 pointer-events-none gkw-roulette-gloss" />
+          )}
+          {lockFlashKey > 0 && (
+            <div
+              key={lockFlashKey}
+              className="absolute inset-0 rounded-full bg-white/80 pointer-events-none gkw-item-flash"
+            />
+          )}
           {activeItem && (
-            <div className={hud.rouletteActive ? 'roulette-spin' : ''}>
+            <div className={`relative z-10 ${hud.rouletteActive ? 'roulette-spin' : ''}`}>
               <ItemIcon item={activeItem} size={isPortrait ? 46 : 62} />
             </div>
           )}
           {hud.itemSlot1 === 'triple_mushroom' && hud.itemCharges > 0 && !hud.rouletteActive && (
-            <span className="absolute -bottom-1 -right-1 w-7 h-7 rounded-full bg-amber-400 text-slate-950 font-black text-sm flex items-center justify-center shadow-md">
+            <span className="absolute -bottom-0.5 -right-0.5 z-20 w-7 h-7 rounded-full bg-amber-400 text-slate-950 font-black text-sm flex items-center justify-center shadow-md">
               ×{hud.itemCharges}
             </span>
           )}
           {hud.itemSlot1 === 'golden_mushroom' && goldenTimeLeft > 0 && !hud.rouletteActive && (
-            <span className="absolute -bottom-1.5 -right-1.5 px-2 py-0.5 rounded-full bg-amber-300 text-slate-950 font-mono-num font-black text-xs shadow-md">
+            <span className="absolute -bottom-1 -right-1 z-20 px-2 py-0.5 rounded-full bg-amber-300 text-slate-950 font-mono-num font-black text-xs shadow-md">
               {goldenTimeLeft.toFixed(1)}s
             </span>
           )}
@@ -285,10 +324,10 @@ export function RaceHud({
               onClick={onToggleRecord}
               aria-label={isRecording ? '録画を停止して保存' : 'レース動画を録画'}
               title={isRecording ? '録画停止・保存' : 'ハイライト録画（音声付き）'}
-              className={`h-10 px-2.5 rounded-xl border text-xs font-black flex items-center gap-1.5 cursor-pointer transition-colors ${
+              className={`h-10 px-3 rounded-xl text-xs font-black flex items-center gap-1.5 cursor-pointer gkw-btn ${
                 isRecording
-                  ? 'bg-rose-600 hover:bg-rose-500 border-rose-300 text-white shadow-[0_0_16px_rgba(244,63,94,0.65)]'
-                  : 'bg-slate-950/80 hover:bg-slate-800 border-white/20 text-white'
+                  ? 'bg-rose-500/95 hover:bg-rose-400 border border-rose-200/70 text-white shadow-[0_0_18px_rgba(244,63,94,0.6)]'
+                  : 'gkw-glass-soft hover:bg-white/15 text-white'
               }`}
             >
               {isRecording ? (
@@ -310,10 +349,10 @@ export function RaceHud({
             onClick={() => setShowCamPanel((v) => !v)}
             aria-label="カメラ・視点切替"
             title="視点・対象プレイヤー選択"
-            className={`w-10 h-10 rounded-xl border text-white flex items-center justify-center cursor-pointer transition-colors ${
+            className={`w-10 h-10 rounded-xl text-white flex items-center justify-center cursor-pointer gkw-btn ${
               showCamPanel
-                ? 'bg-sky-500/90 border-sky-200 text-slate-950'
-                : 'bg-slate-950/80 hover:bg-slate-800 border-white/20'
+                ? 'bg-sky-400/95 border border-sky-200 text-slate-950 shadow-lg shadow-sky-400/25'
+                : 'gkw-glass-soft hover:bg-white/15'
             }`}
           >
             <Camera className="w-4.5 h-4.5" />
@@ -323,7 +362,7 @@ export function RaceHud({
             type="button"
             onClick={onToggleMute}
             aria-label={muted ? 'ミュート解除' : 'ミュート'}
-            className="w-10 h-10 rounded-xl bg-slate-950/80 border border-white/20 text-white flex items-center justify-center hover:bg-slate-800 cursor-pointer"
+            className="w-10 h-10 rounded-xl gkw-glass-soft hover:bg-white/15 text-white flex items-center justify-center cursor-pointer gkw-btn"
           >
             {muted ? <VolumeX className="w-4.5 h-4.5" /> : <Volume2 className="w-4.5 h-4.5" />}
           </button>
@@ -332,7 +371,7 @@ export function RaceHud({
             type="button"
             onClick={onPause}
             aria-label="ポーズ"
-            className="w-10 h-10 rounded-xl bg-slate-950/80 border border-white/20 text-white flex items-center justify-center hover:bg-slate-800 cursor-pointer"
+            className="w-10 h-10 rounded-xl gkw-glass-soft hover:bg-white/15 text-white flex items-center justify-center cursor-pointer gkw-btn"
           >
             <Pause className="w-4.5 h-4.5" />
           </button>
@@ -340,14 +379,14 @@ export function RaceHud({
 
         {/* Recording Error Inline Notice */}
         {recordError && (
-          <div className="max-w-xs px-3.5 py-2 rounded-xl bg-rose-950/92 border border-rose-400/50 text-rose-200 text-xs font-bold shadow-lg">
+          <div className="max-w-xs px-4 py-2.5 rounded-2xl bg-rose-950/90 backdrop-blur-md border border-rose-400/45 text-rose-100 text-xs font-bold shadow-xl">
             {recordError}
           </div>
         )}
 
         {/* Camera View & Target Racer Panel (Highlight Recording / Autopilot Spectating) */}
         {showDirectorControls && (
-          <div className="w-60 sm:w-64 rounded-2xl bg-slate-950/86 backdrop-blur-md border border-white/18 p-3.5 shadow-2xl flex flex-col gap-2.5">
+          <div className="w-60 sm:w-64 rounded-2xl gkw-glass p-4 flex flex-col gap-3 gkw-modal-pop">
             <div className="flex items-center justify-between text-[11px] font-black text-sky-200 tracking-wide">
               <span>視点・カメラ</span>
               {hud.autopilotActive && (
@@ -393,17 +432,13 @@ export function RaceHud({
       {/* Minimap (repositioned cleanly on Portrait so zero overlap!) */}
       {minimapData && (
         <div
-          className={`flex absolute items-center justify-center rounded-xl p-1 ${
+          className={`flex absolute items-center justify-center rounded-2xl p-1.5 gkw-glass-soft ${
             isPortrait
               ? 'right-3.5 top-20'
               : isCompactLandscape
                 ? 'right-4 top-16 scale-[0.72] origin-top-right'
-                : 'right-5 top-1/2 -translate-y-1/2'
+                : 'right-6 top-24'
           }`}
-          style={{
-            background: 'rgba(9, 15, 28, 0.72)',
-            border: '1.5px solid rgba(56, 189, 248, 0.45)',
-          }}
         >
           <svg
             width={minimapData.size}
@@ -470,10 +505,19 @@ export function RaceHud({
         </div>
       )}
 
-      {hud.finalLapBannerTimer > 0 && hud.countdown < 0 && !hud.localFinished && (
-        <div className="absolute top-24 left-1/2 -translate-x-1/2 pointer-events-none">
-          <div className="font-display font-black italic text-4xl md:text-6xl text-rose-400 rank-stroke final-lap-pulse whitespace-nowrap">
-            FINAL LAP!
+      {(lapBannerActive || (hud.finalLapBannerTimer > 0 && hud.countdown < 0 && !hud.localFinished)) && (
+        <div
+          key={`${hud.lap}_${isFinalLap ? 'f' : 'n'}`}
+          className="absolute top-16 sm:top-20 left-1/2 pointer-events-none gkw-lap-slide z-30"
+        >
+          <div
+            className={`px-7 py-2 rounded-2xl border backdrop-blur-md shadow-2xl font-display font-black italic tracking-wider whitespace-nowrap ${
+              isFinalLap
+                ? 'bg-rose-950/70 border-rose-300/60 text-rose-300 text-3xl md:text-5xl final-lap-pulse'
+                : 'gkw-glass text-white text-2xl md:text-4xl'
+            }`}
+          >
+            {isFinalLap ? 'FINAL LAP!' : hud.lapBannerText || `LAP ${hud.lap}`}
           </div>
         </div>
       )}
@@ -573,21 +617,20 @@ export function RaceHud({
         )}
       </div>
 
-      {/* BOTTOM-RIGHT: Clean LAP / COINS Panel (zero speedometer!) */}
+      {/* BOTTOM-RIGHT: Glass LAP / COINS Panel (zero speedometer!) */}
       <div
-        className={`absolute rounded-2xl flex items-center border border-white/20 shadow-[0_10px_28px_rgba(0,0,0,0.45)] ${
+        className={`absolute rounded-2xl flex items-center gkw-glass ${
           isPortrait
             ? 'bottom-28 right-3.5 px-4 py-2.5 gap-4'
             : isCompactLandscape
               ? 'bottom-[82px] right-4 px-4 py-2 gap-4'
               : 'bottom-6 right-7 px-7 py-4 gap-7'
         }`}
-        style={{ background: 'rgba(10, 16, 30, 0.84)' }}
       >
         <div className="text-center">
           <div
             className={`text-[10px] sm:text-[11px] font-black tracking-widest leading-none mb-1 ${
-              isFinalLap ? 'text-rose-400 final-lap-pulse' : 'text-sky-200/80'
+              isFinalLap ? 'text-rose-400 final-lap-pulse' : 'text-sky-200/85'
             }`}
           >
             {isFinalLap ? 'FINAL LAP!' : 'LAP'}
@@ -608,16 +651,25 @@ export function RaceHud({
           </div>
         </div>
 
-        <div className={`${isPortrait || isCompactLandscape ? 'h-8' : 'h-11'} w-px bg-white/20`} />
+        <div className={`${isPortrait || isCompactLandscape ? 'h-8' : 'h-11'} w-px bg-white/18`} />
 
-        <div className="text-center">
+        <div className="text-center relative">
+          {coinFloats.map((cf) => (
+            <span
+              key={cf.id}
+              className="absolute -top-5 right-0 text-sm font-black text-amber-300 hud-text-stroke-sm pointer-events-none gkw-coin-float"
+            >
+              {cf.label}
+            </span>
+          ))}
           <div className="text-[10px] sm:text-[11px] font-black text-amber-300 tracking-widest leading-none mb-1">
             COINS
           </div>
           <div
+            key={coinPopKey}
             className={`font-mono-num font-black leading-none text-amber-400 ${
-              isPortrait || isCompactLandscape ? 'text-2xl' : 'text-3xl md:text-4xl'
-            }`}
+              coinPopKey > 0 ? 'gkw-coin-pop' : ''
+            } ${isPortrait || isCompactLandscape ? 'text-2xl' : 'text-3xl md:text-4xl'}`}
           >
             {String(hud.coins).padStart(2, '0')}
             <span className={`${isPortrait || isCompactLandscape ? 'text-sm' : 'text-lg md:text-xl'} text-amber-200/70`}>

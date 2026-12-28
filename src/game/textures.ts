@@ -590,3 +590,129 @@ export function createGarageFloorTexture(): THREE.CanvasTexture {
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
+
+/** Procedural red-brick texture with crisp mortar courses (Tokyo Station, London brick landmarks) */
+export function createRedBrickTexture(maxAniso = 4): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(256, 256);
+  ctx.fillStyle = '#ddd3c4'; // warm lime mortar
+  ctx.fillRect(0, 0, 256, 256);
+
+  const brickH = 16;
+  const brickW = 32;
+  const tones = ['#a33c2e', '#9a3527', '#b24738', '#8f3124', '#ad4232'];
+  for (let row = 0; row < 256 / brickH; row++) {
+    const offset = row % 2 === 0 ? 0 : brickW / 2;
+    for (let col = -1; col < 256 / brickW + 1; col++) {
+      ctx.fillStyle = tones[(row * 7 + col * 3 + 10) % tones.length];
+      ctx.fillRect(col * brickW + offset + 1, row * brickH + 1, brickW - 2, brickH - 2);
+      ctx.fillStyle = 'rgba(255,245,230,0.08)';
+      ctx.fillRect(col * brickW + offset + 1, row * brickH + 1, brickW - 2, 3);
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(3, 1.4);
+  tex.anisotropy = Math.min(8, maxAniso);
+  return tex;
+}
+
+/** Procedural ashlar / ishigaki stone block texture (Imperial Palace, Osaka Castle, Arc de Triomphe, Colosseum) */
+export function createStoneWallTexture(baseHex = '#8c9094', maxAniso = 4): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(256, 256);
+  ctx.fillStyle = '#3b3e42';
+  ctx.fillRect(0, 0, 256, 256);
+
+  const base = new THREE.Color(baseHex);
+  const blockH = 24;
+  for (let row = 0; row < Math.ceil(256 / blockH); row++) {
+    let x = row % 2 === 0 ? 0 : -18;
+    let col = 0;
+    while (x < 256) {
+      const w = 30 + ((row * 17 + col * 23) % 24);
+      const shade = 0.88 + (((row * 11 + col * 19) % 10) / 40);
+      const c = base.clone().multiplyScalar(shade);
+      ctx.fillStyle = `#${c.getHexString()}`;
+      ctx.fillRect(x + 1.5, row * blockH + 1.5, w - 3, blockH - 3);
+      ctx.fillStyle = 'rgba(255,255,255,0.09)';
+      ctx.fillRect(x + 1.5, row * blockH + 1.5, w - 3, 3);
+      x += w;
+      col++;
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(3, 2);
+  tex.anisotropy = Math.min(8, maxAniso);
+  return tex;
+}
+
+/** Procedural ribbed roof tile texture (kawara / rokusho verdigris roofs for Kyoto & Osaka) */
+export function createRoofTileTexture(baseHex = '#2e8b7a', maxAniso = 4): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(256, 256);
+  ctx.fillStyle = baseHex;
+  ctx.fillRect(0, 0, 256, 256);
+
+  for (let x = 0; x < 256; x += 16) {
+    ctx.fillStyle = 'rgba(255,255,255,0.14)';
+    ctx.fillRect(x + 2, 0, 4, 256);
+    ctx.fillStyle = 'rgba(0,0,0,0.2)';
+    ctx.fillRect(x + 12, 0, 4, 256);
+  }
+  for (let y = 0; y < 256; y += 32) {
+    ctx.fillStyle = 'rgba(0,0,0,0.16)';
+    ctx.fillRect(0, y, 256, 3);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2, 2);
+  tex.anisotropy = Math.min(8, maxAniso);
+  return tex;
+}
+
+/** Procedural crisp Art-Deco / modern skyscraper window facade for hero landmarks */
+export function createLandmarkWindowTexture(
+  wallHex: string,
+  timeOfDay: TimeOfDay,
+  litHex = '#fef08a'
+): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(256, 512);
+  const isNight = timeOfDay === 'night';
+  const isSunset = timeOfDay === 'sunset';
+  ctx.fillStyle = isNight ? '#1f2b3a' : wallHex;
+  ctx.fillRect(0, 0, 256, 512);
+
+  // Vertical Art Deco limestone pilasters
+  ctx.fillStyle = isNight ? 'rgba(255,255,255,0.06)' : 'rgba(255,255,255,0.22)';
+  for (let x = 0; x < 256; x += 32) {
+    ctx.fillRect(x, 0, 7, 512);
+  }
+
+  const cols = 8;
+  const rows = 20;
+  const cw = 256 / cols;
+  const ch = 512 / rows;
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const roll = ((r * 29 + c * 13 + 7) % 100) / 100;
+      const lit = isNight ? roll > 0.36 : isSunset ? roll > 0.62 : false;
+      ctx.fillStyle = lit ? litHex : isNight ? '#0f172a' : '#5f7e9c';
+      ctx.fillRect(c * cw + 8, r * ch + 6, cw - 13, ch - 10);
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  return tex;
+}
+

@@ -19,8 +19,12 @@ import {
   createFacadeTexture,
   createGroundTexture,
   createItemBoxTexture,
+  createLandmarkWindowTexture,
+  createRedBrickTexture,
+  createRoofTileTexture,
   createShellCarapaceTexture,
   createStartBannerTexture,
+  createStoneWallTexture,
   createTireTreadBumpTexture,
 } from './textures';
 import type {
@@ -1082,44 +1086,85 @@ function createWedgeRampGroup(
 
 // ── Upgrade #5: High-Precision Landmark Architecture Models ──
 
-/** Faithful Tokyo Station (Marunouchi Red-Brick Facade + Twin Octagonal Domes + Imperial Gable!) */
-export function buildTokyoStationModel(): THREE.Group {
+/** Faithful Tokyo Station (Marunouchi Red-Brick Facade + Twin Octagonal Domes + Imperial Gable + Night Glow!) */
+export function buildTokyoStationModel(
+  timeOfDay: TimeOfDay = 'day',
+  maxAniso = 4,
+  texturesOut?: THREE.Texture[]
+): THREE.Group {
   const g = new THREE.Group();
-  const brickMat = new THREE.MeshStandardMaterial({ color: 0xa44132, roughness: 0.86, metalness: 0.04 });
-  const stoneMat = new THREE.MeshStandardMaterial({ color: 0xf0eadc, roughness: 0.82, metalness: 0.02 });
-  const slateMat = new THREE.MeshStandardMaterial({ color: 0x455a6e, roughness: 0.72, metalness: 0.12 });
-  const goldMat = new THREE.MeshStandardMaterial({ color: 0xd4a017, roughness: 0.45, metalness: 0.4 });
-  const winMat = new THREE.MeshStandardMaterial({ color: 0x263849, roughness: 0.65 });
+  const isNight = timeOfDay === 'night';
+  const isSunset = timeOfDay === 'sunset';
+  const brickTex = createRedBrickTexture(maxAniso);
+  const stoneTex = createStoneWallTexture('#ece4d4', maxAniso);
+  texturesOut?.push(brickTex, stoneTex);
+
+  const brickMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: brickTex,
+    roughness: 0.88,
+    metalness: 0.03,
+    emissive: new THREE.Color(isNight ? '#3d1712' : '#000000'),
+    emissiveIntensity: isNight ? 0.42 : 0,
+  });
+  const stoneMat = new THREE.MeshStandardMaterial({
+    color: 0xf4efe4,
+    map: stoneTex,
+    roughness: 0.82,
+    metalness: 0.02,
+    emissive: new THREE.Color(isNight ? '#3b3224' : '#000000'),
+    emissiveIntensity: isNight ? 0.25 : 0,
+  });
+  const slateMat = new THREE.MeshStandardMaterial({ color: 0x3b5266, roughness: 0.68, metalness: 0.16 });
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: 0xf0be3a,
+    roughness: 0.35,
+    metalness: 0.55,
+    emissive: new THREE.Color(isNight ? '#92600e' : '#000000'),
+    emissiveIntensity: isNight ? 0.45 : 0,
+  });
+  const winMat = new THREE.MeshStandardMaterial({
+    color: isNight ? 0xfef08a : isSunset ? 0xfcd34d : 0x263849,
+    emissive: new THREE.Color(isNight ? '#f59e0b' : isSunset ? '#d97706' : '#000000'),
+    emissiveIntensity: isNight ? 0.9 : isSunset ? 0.38 : 0,
+    roughness: 0.45,
+  });
+  const clockMat = new THREE.MeshStandardMaterial({
+    color: 0xfefce8,
+    emissive: new THREE.Color(isNight || isSunset ? '#fef08a' : '#ffffff'),
+    emissiveIntensity: isNight ? 0.95 : isSunset ? 0.5 : 0.1,
+    roughness: 0.4,
+  });
 
   // Stone plinth foundation
-  const plinth = new THREE.Mesh(new THREE.BoxGeometry(106, 2.2, 22), stoneMat);
-  plinth.position.y = 1.1;
+  const plinth = new THREE.Mesh(new THREE.BoxGeometry(108, 2.4, 23), stoneMat);
+  plinth.position.y = 1.2;
   g.add(plinth);
 
-  // Main long red-brick wings (north-south axis along X in local space)
+  // Main long red-brick wings
   const mainWing = new THREE.Mesh(new THREE.BoxGeometry(92, 16, 17), brickMat);
   mainWing.position.y = 10;
   g.add(mainWing);
 
   // Tatsuno-style crisp horizontal white granite accent bands
   for (const bandY of [4.2, 9.8, 15.2, 18.0]) {
-    const band = new THREE.Mesh(new THREE.BoxGeometry(93.5, 0.95, 17.8), stoneMat);
+    const band = new THREE.Mesh(new THREE.BoxGeometry(93.8, 0.95, 17.9), stoneMat);
     band.position.y = bandY;
     g.add(band);
   }
 
   // Pitched slate roof across wings
-  const roof = new THREE.Mesh(new THREE.BoxGeometry(62, 3.6, 15), slateMat);
-  roof.position.y = 19.8;
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(62, 3.8, 15.2), slateMat);
+  roof.position.y = 19.9;
   g.add(roof);
 
   // Row of classic arched windows along both faces
   for (let i = -8; i <= 8; i++) {
     if (Math.abs(i) < 2) continue;
     for (const fz of [8.7, -8.7]) {
-      const win = new THREE.Mesh(new THREE.BoxGeometry(2.4, 4.2, 0.4), winMat);
+      const win = new THREE.Mesh(new THREE.BoxGeometry(2.3, 4.1, 0.45), winMat);
       win.position.set(i * 4.8, 12.6, fz);
-      const winLow = new THREE.Mesh(new THREE.BoxGeometry(2.4, 3.2, 0.4), winMat);
+      const winLow = new THREE.Mesh(new THREE.BoxGeometry(2.3, 3.1, 0.45), winMat);
       winLow.position.set(i * 4.8, 6.8, fz);
       g.add(win, winLow);
     }
@@ -1127,82 +1172,120 @@ export function buildTokyoStationModel(): THREE.Group {
 
   // Iconic North & South Octagonal Domed Towers!
   for (const sx of [-38, 38]) {
-    const baseOct = new THREE.Mesh(new THREE.CylinderGeometry(11.8, 12.2, 18.5, 8), brickMat);
-    baseOct.position.set(sx, 11.2, 0);
+    const baseOct = new THREE.Mesh(new THREE.CylinderGeometry(11.8, 12.4, 18.6, 8), brickMat);
+    baseOct.position.set(sx, 11.3, 0);
     g.add(baseOct);
 
-    const cornice = new THREE.Mesh(new THREE.CylinderGeometry(12.6, 12.0, 2.0, 8), stoneMat);
-    cornice.position.set(sx, 20.6, 0);
+    const cornice = new THREE.Mesh(new THREE.CylinderGeometry(12.8, 12.0, 2.0, 8), stoneMat);
+    cornice.position.set(sx, 20.8, 0);
     g.add(cornice);
 
-    // Rounded octagonal copper-slate dome
     const dome = new THREE.Mesh(
-      new THREE.SphereGeometry(11.2, 8, 8, 0, Math.PI * 2, 0, Math.PI * 0.52),
+      new THREE.SphereGeometry(11.3, 8, 8, 0, Math.PI * 2, 0, Math.PI * 0.52),
       slateMat
     );
-    dome.position.set(sx, 21.4, 0);
-    dome.scale.set(1, 0.92, 1);
+    dome.position.set(sx, 21.6, 0);
+    dome.scale.set(1, 0.94, 1);
     g.add(dome);
 
-    // Dormer windows around dome base
+    // Glowing dormer windows around dome base
     for (let a = 0; a < 8; a++) {
       const ang = (a / 8) * Math.PI * 2;
-      const dormer = new THREE.Mesh(new THREE.BoxGeometry(2.2, 2.8, 1.4), stoneMat);
-      dormer.position.set(sx + Math.cos(ang) * 9.8, 22.8, Math.sin(ang) * 9.8);
-      dormer.lookAt(sx, 22.8, 0);
-      g.add(dormer);
+      const dormer = new THREE.Mesh(new THREE.BoxGeometry(2.3, 2.9, 1.5), stoneMat);
+      dormer.position.set(sx + Math.cos(ang) * 9.8, 22.9, Math.sin(ang) * 9.8);
+      dormer.lookAt(sx, 22.9, 0);
+      const dGlow = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.5, 1.7), winMat);
+      dGlow.position.copy(dormer.position);
+      dGlow.rotation.copy(dormer.rotation);
+      g.add(dormer, dGlow);
     }
 
-    // Lantern turret + gold finial spire
-    const lantern = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 2.1, 4.2, 8), stoneMat);
-    lantern.position.set(sx, 32.5, 0);
-    const spire = new THREE.Mesh(new THREE.ConeGeometry(1.3, 4.8, 8), goldMat);
-    spire.position.set(sx, 36.8, 0);
+    const lantern = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 2.1, 4.4, 8), stoneMat);
+    lantern.position.set(sx, 32.8, 0);
+    const spire = new THREE.Mesh(new THREE.ConeGeometry(1.35, 5.2, 8), goldMat);
+    spire.position.set(sx, 37.2, 0);
     g.add(lantern, spire);
   }
 
-  // Central Imperial Entrance block + triangular pediment gable!
-  const centerBlock = new THREE.Mesh(new THREE.BoxGeometry(20, 20, 20.5), brickMat);
+  // Central Imperial Entrance block + triangular pediment gable
+  const centerBlock = new THREE.Mesh(new THREE.BoxGeometry(20.5, 20.2, 20.8), brickMat);
   centerBlock.position.y = 11.5;
   g.add(centerBlock);
 
-  const gable = new THREE.Mesh(new THREE.ConeGeometry(11.5, 7.2, 3), stoneMat);
+  const gable = new THREE.Mesh(new THREE.ConeGeometry(11.8, 7.4, 3), stoneMat);
   gable.rotation.y = Math.PI / 6;
   gable.scale.set(1.25, 1, 1.0);
-  gable.position.set(0, 24.5, 0);
+  gable.position.set(0, 24.7, 0);
   g.add(gable);
 
-  // Grand arched imperial portal + central station clock
-  for (const fz of [10.4, -10.4]) {
-    const portal = new THREE.Mesh(new THREE.BoxGeometry(6.5, 8.2, 0.5), winMat);
-    portal.position.set(0, 5.8, fz);
-    const clock = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 1.6, 0.45, 16), stoneMat);
+  for (const fz of [10.6, -10.6]) {
+    const portal = new THREE.Mesh(new THREE.BoxGeometry(6.8, 8.6, 0.5), winMat);
+    portal.position.set(0, 5.9, fz);
+    const clockRim = new THREE.Mesh(new THREE.CylinderGeometry(1.9, 1.9, 0.42, 16), goldMat);
+    clockRim.rotation.x = Math.PI / 2;
+    clockRim.position.set(0, 16.5, fz);
+    const clock = new THREE.Mesh(new THREE.CylinderGeometry(1.45, 1.45, 0.5, 16), clockMat);
     clock.rotation.x = Math.PI / 2;
     clock.position.set(0, 16.5, fz);
-    g.add(portal, clock);
+    g.add(portal, clockRim, clock);
   }
 
   return g;
 }
 
-/** Faithful Tokyo Imperial Palace (Wide Moat Water + Sloped Stone Ishigaki + Pines + Fujimi-yagura Turret + Nijubashi!) */
-export function buildImperialPalaceModel(): THREE.Group {
+/** Faithful Tokyo Imperial Palace (Moat + Textured Stone Ishigaki + Fujimi-yagura + Nijubashi Double Arch + Black Pines) */
+export function buildImperialPalaceModel(
+  timeOfDay: TimeOfDay = 'day',
+  maxAniso = 4,
+  texturesOut?: THREE.Texture[]
+): THREE.Group {
   const g = new THREE.Group();
-  const moatMat = new THREE.MeshStandardMaterial({ color: 0x3b82a8, roughness: 0.28, metalness: 0.12 });
-  const stoneWallMat = new THREE.MeshStandardMaterial({ color: 0x7c8287, roughness: 0.92, metalness: 0.02 });
-  const lawnMat = new THREE.MeshStandardMaterial({ color: 0x3d7d47, roughness: 0.95 });
-  const plasterMat = new THREE.MeshStandardMaterial({ color: 0xf4f1ea, roughness: 0.85 });
-  const tileMat = new THREE.MeshStandardMaterial({ color: 0x2c343d, roughness: 0.78 });
+  const isNight = timeOfDay === 'night';
+  const isSunset = timeOfDay === 'sunset';
+  const stoneTex = createStoneWallTexture('#82888e', maxAniso);
+  const roofTex = createRoofTileTexture('#2b3540', maxAniso);
+  texturesOut?.push(stoneTex, roofTex);
+
+  const moatMat = new THREE.MeshStandardMaterial({
+    color: isNight ? 0x1e3a5f : 0x3b82a8,
+    roughness: 0.24,
+    metalness: 0.18,
+  });
+  const stoneWallMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: stoneTex,
+    roughness: 0.92,
+    metalness: 0.02,
+  });
+  const lawnMat = new THREE.MeshStandardMaterial({ color: 0x3b7d45, roughness: 0.95 });
+  const plasterMat = new THREE.MeshStandardMaterial({
+    color: 0xf6f3ec,
+    roughness: 0.82,
+    emissive: new THREE.Color(isNight ? '#443a2c' : '#000000'),
+    emissiveIntensity: isNight ? 0.24 : 0,
+  });
+  const tileMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: roofTex,
+    roughness: 0.72,
+    metalness: 0.08,
+  });
+  const warmWinMat = new THREE.MeshStandardMaterial({
+    color: isNight || isSunset ? 0xfef08a : 0x334155,
+    emissive: new THREE.Color(isNight ? '#f59e0b' : isSunset ? '#d97706' : '#000000'),
+    emissiveIntensity: isNight ? 0.85 : isSunset ? 0.3 : 0,
+    roughness: 0.5,
+  });
   const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5c4033, roughness: 0.92 });
   const pineMat = new THREE.MeshStandardMaterial({ color: 0x245935, roughness: 0.9 });
 
   // Wide surrounding moat water basin
-  const moat = new THREE.Mesh(new THREE.BoxGeometry(108, 0.8, 86), moatMat);
+  const moat = new THREE.Mesh(new THREE.BoxGeometry(110, 0.8, 88), moatMat);
   moat.position.y = 0.2;
   g.add(moat);
 
-  // Battered sloped Edo Castle stone wall (ishigaki) rising from moat
-  const ishigaki = new THREE.Mesh(new THREE.CylinderGeometry(42, 48, 9.5, 4), stoneWallMat);
+  // Battered sloped Edo Castle stone wall (ishigaki)
+  const ishigaki = new THREE.Mesh(new THREE.CylinderGeometry(42, 49, 9.6, 4), stoneWallMat);
   ishigaki.rotation.y = Math.PI / 4;
   ishigaki.scale.set(1.22, 1, 0.92);
   ishigaki.position.set(0, 4.9, 0);
@@ -1213,36 +1296,38 @@ export function buildImperialPalaceModel(): THREE.Group {
   lawn.position.y = 9.8;
   g.add(lawn);
 
-  // Iconic white-walled 3-story Fujimi-yagura Turret!
-  const yaguraBase = new THREE.Mesh(new THREE.CylinderGeometry(9.5, 11.2, 6.2, 4), stoneWallMat);
+  // Iconic white-walled 3-story Fujimi-yagura Turret with lit night eaves
+  const yaguraBase = new THREE.Mesh(new THREE.CylinderGeometry(9.6, 11.4, 6.2, 4), stoneWallMat);
   yaguraBase.rotation.y = Math.PI / 4;
   yaguraBase.position.set(-10, 12.6, -4);
   g.add(yaguraBase);
 
   const tiers = [
-    { w: 12.0, h: 5.2, roofW: 11.6, y: 18.0 },
-    { w: 9.2, h: 4.5, roofW: 9.2, y: 23.0 },
-    { w: 6.4, h: 4.2, roofW: 7.4, y: 27.6 },
+    { w: 12.2, h: 5.2, roofW: 12.2, y: 18.0 },
+    { w: 9.4, h: 4.5, roofW: 9.6, y: 23.0 },
+    { w: 6.6, h: 4.2, roofW: 7.8, y: 27.6 },
   ];
   for (const t of tiers) {
     const walls = new THREE.Mesh(new THREE.BoxGeometry(t.w, t.h, t.w), plasterMat);
     walls.position.set(-10, t.y, -4);
-    const roof = new THREE.Mesh(new THREE.ConeGeometry(t.roofW, 3.0, 4), tileMat);
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(t.roofW, 3.1, 4), tileMat);
     roof.rotation.y = Math.PI / 4;
     roof.position.set(-10, t.y + t.h * 0.5 + 1.0, -4);
-    g.add(walls, roof);
+    const winBand = new THREE.Mesh(new THREE.BoxGeometry(t.w + 0.25, 1.0, t.w * 0.45), warmWinMat);
+    winBand.position.set(-10, t.y + 0.3, -4);
+    g.add(walls, roof, winBand);
   }
 
-  // Main Palace Gatehouse (Fushimi-style / Otemon white gallery wing)
+  // Main Palace Gatehouse wing
   const gateWing = new THREE.Mesh(new THREE.BoxGeometry(28, 6.4, 8), plasterMat);
   gateWing.position.set(16, 13.0, 16);
-  const gateRoof = new THREE.Mesh(new THREE.ConeGeometry(18, 3.6, 4), tileMat);
+  const gateRoof = new THREE.Mesh(new THREE.ConeGeometry(18.5, 3.8, 4), tileMat);
   gateRoof.rotation.y = Math.PI / 4;
   gateRoof.scale.set(1.3, 1, 0.55);
-  gateRoof.position.set(16, 17.6, 16);
+  gateRoof.position.set(16, 17.7, 16);
   g.add(gateWing, gateRoof);
 
-  // Iconic Nijubashi Double-Arched Stone Bridge spanning the moat!
+  // Iconic Nijubashi Double-Arched Stone Bridge spanning the moat
   const bridgeDeck = new THREE.Mesh(new THREE.BoxGeometry(26, 2.2, 8.5), stoneWallMat);
   bridgeDeck.position.set(14, 3.8, 34);
   const bridgeRailL = new THREE.Mesh(new THREE.BoxGeometry(26, 1.0, 0.6), plasterMat);
@@ -1251,7 +1336,7 @@ export function buildImperialPalaceModel(): THREE.Group {
   bridgeRailR.position.z = 37.9;
   g.add(bridgeDeck, bridgeRailL, bridgeRailR);
   for (const ox of [8, 20]) {
-    const archCut = new THREE.Mesh(new THREE.TorusGeometry(3.8, 0.7, 6, 12, Math.PI), plasterMat);
+    const archCut = new THREE.Mesh(new THREE.TorusGeometry(3.8, 0.72, 6, 14, Math.PI), plasterMat);
     archCut.position.set(ox, 1.0, 34);
     g.add(archCut);
   }
@@ -1281,60 +1366,176 @@ export function buildCityLandmark(
   centerZ: number,
   baseY: number,
   overrideKind?: LandmarkKind,
-  overrideAccent?: string
+  overrideAccent?: string,
+  timeOfDay: TimeOfDay = 'day',
+  maxAniso = 4,
+  texturesOut?: THREE.Texture[]
 ): THREE.Group {
   const g = new THREE.Group();
   g.position.set(centerX, baseY, centerZ);
-  const metalRed = new THREE.MeshStandardMaterial({ color: 0xe63946, roughness: 0.65, metalness: 0.15 });
-  const goldMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.45, metalness: 0.45 });
-  const stoneMat = new THREE.MeshStandardMaterial({ color: 0xdcd2be, roughness: 0.88, metalness: 0.02 });
-  const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.72, metalness: 0.05 });
-  const glassMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.45, metalness: 0.15 });
-  const roofGreenMat = new THREE.MeshStandardMaterial({ color: 0x2f8f7b, roughness: 0.68, metalness: 0.15 });
+  const isNight = timeOfDay === 'night';
+  const isSunset = timeOfDay === 'sunset';
+
+  const metalRed = new THREE.MeshStandardMaterial({
+    color: 0xe63946,
+    roughness: 0.58,
+    metalness: 0.18,
+    emissive: new THREE.Color(isNight ? '#8f1d27' : '#000000'),
+    emissiveIntensity: isNight ? 0.45 : 0,
+  });
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: 0xf0b429,
+    roughness: 0.36,
+    metalness: 0.52,
+    emissive: new THREE.Color(isNight ? '#92600e' : '#000000'),
+    emissiveIntensity: isNight ? 0.42 : 0,
+  });
+  const stoneTex = createStoneWallTexture('#dcd2be', maxAniso);
+  texturesOut?.push(stoneTex);
+  const stoneMat = new THREE.MeshStandardMaterial({
+    color: 0xeee6d5,
+    map: stoneTex,
+    roughness: 0.86,
+    metalness: 0.02,
+  });
+  const whiteMat = new THREE.MeshStandardMaterial({
+    color: 0xf8fafc,
+    roughness: 0.72,
+    metalness: 0.05,
+    emissive: new THREE.Color(isNight ? '#334155' : '#000000'),
+    emissiveIntensity: isNight ? 0.25 : 0,
+  });
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: 0x38bdf8,
+    roughness: 0.38,
+    metalness: 0.25,
+    emissive: new THREE.Color(isNight ? '#0284c7' : isSunset ? '#38bdf8' : '#000000'),
+    emissiveIntensity: isNight ? 0.35 : isSunset ? 0.12 : 0,
+  });
+  const rokushoTex = createRoofTileTexture('#2f8f7b', maxAniso);
+  texturesOut?.push(rokushoTex);
+  const roofGreenMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: rokushoTex,
+    roughness: 0.65,
+    metalness: 0.14,
+  });
   const terracottaMat = new THREE.MeshStandardMaterial({ color: 0xc25b38, roughness: 0.85, metalness: 0.05 });
+  const glowAmberMat = new THREE.MeshStandardMaterial({
+    color: isNight || isSunset ? 0xfef08a : 0xe2e8f0,
+    emissive: new THREE.Color(isNight ? '#f59e0b' : isSunset ? '#fbbf24' : '#000000'),
+    emissiveIntensity: isNight ? 0.92 : isSunset ? 0.42 : 0,
+    roughness: 0.35,
+  });
   const kind = overrideKind ?? city.landmarkKind;
   const accentHex = overrideAccent ?? city.accentColor;
 
   switch (kind) {
     case 'tokyo_tower': {
-      // Classic Red & White Tokyo Tower silhouette
-      const legMat = metalRed;
+      // Detailed red & white truss-style Tokyo Tower with cross-bracing rings, glowing decks & beacon spire
+      const plinth = new THREE.Mesh(new THREE.BoxGeometry(28, 3.2, 28), whiteMat);
+      plinth.position.y = 1.6;
+      g.add(plinth);
       for (const [lx, lz] of [[-12, -12], [12, -12], [12, 12], [-12, 12]]) {
-        const leg = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 3.6, 46, 4), legMat);
-        leg.position.set(lx * 0.55, 22, lz * 0.55);
-        leg.rotation.z = lx > 0 ? 0.18 : -0.18;
-        leg.rotation.x = lz > 0 ? -0.18 : 0.18;
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(1.3, 3.4, 48, 4), metalRed);
+        leg.position.set(lx * 0.56, 23, lz * 0.56);
+        leg.rotation.z = lx > 0 ? 0.19 : -0.19;
+        leg.rotation.x = lz > 0 ? -0.19 : 0.19;
         g.add(leg);
       }
-      const deck1 = new THREE.Mesh(new THREE.BoxGeometry(16, 5.5, 16), whiteMat);
-      deck1.position.y = 43;
-      const upper = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 5.4, 36, 4), metalRed);
-      upper.position.y = 63;
-      const deck2 = new THREE.Mesh(new THREE.BoxGeometry(8, 3.8, 8), whiteMat);
-      deck2.position.y = 81;
-      const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 2.0, 32, 8), whiteMat);
+      // Horizontal white/red truss bracing rings
+      for (const [by, bs] of [[14, 19.5], [26, 15.8], [37, 13.0]]) {
+        const ring = new THREE.Mesh(new THREE.BoxGeometry(bs, 1.4, bs), by === 26 ? whiteMat : metalRed);
+        ring.position.y = by;
+        g.add(ring);
+      }
+      const deck1 = new THREE.Mesh(new THREE.BoxGeometry(17, 5.8, 17), whiteMat);
+      deck1.position.y = 44;
+      const deck1Glow = new THREE.Mesh(new THREE.BoxGeometry(17.4, 2.2, 17.4), glowAmberMat);
+      deck1Glow.position.y = 44.3;
+      const upper1 = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 5.8, 18, 4), metalRed);
+      upper1.position.y = 55;
+      const upperWhite = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 3.4, 10, 4), whiteMat);
+      upperWhite.position.y = 68;
+      const upper2 = new THREE.Mesh(new THREE.CylinderGeometry(2.0, 2.6, 8, 4), metalRed);
+      upper2.position.y = 76;
+      const deck2 = new THREE.Mesh(new THREE.BoxGeometry(8.6, 4.0, 8.6), whiteMat);
+      deck2.position.y = 82;
+      const deck2Glow = new THREE.Mesh(new THREE.BoxGeometry(8.9, 1.5, 8.9), glowAmberMat);
+      deck2Glow.position.y = 82.2;
+      const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 1.9, 30, 8), whiteMat);
       spire.position.y = 98;
-      g.add(deck1, upper, deck2, spire);
+      const beacon = new THREE.Mesh(
+        new THREE.SphereGeometry(1.4, 8, 8),
+        new THREE.MeshBasicMaterial({ color: 0xff4757 })
+      );
+      beacon.position.y = 113;
+      g.add(deck1, deck1Glow, upper1, upperWhite, upper2, deck2, deck2Glow, spire, beacon);
       break;
     }
     case 'torii_pagoda': {
-      for (const sx of [-12, 12]) {
-        const pillar = new THREE.Mesh(new THREE.CylinderGeometry(1.8, 2.2, 26, 10), metalRed);
-        pillar.position.set(sx, 13, 0);
-        g.add(pillar);
+      // Kyoto: Grand vermilion Torii gate + 5-story Pagoda with upturned kawara eaves & sorin spire + arched bridge
+      const kawaraTex = createRoofTileTexture('#2e3844', maxAniso);
+      texturesOut?.push(kawaraTex);
+      const kawaraMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: kawaraTex,
+        roughness: 0.72,
+      });
+      const woodMat = new THREE.MeshStandardMaterial({ color: 0x5c3a28, roughness: 0.88 });
+
+      // Grand Torii Gate with curved kasagi top bar & stone pillar bases
+      for (const sx of [-13, 13]) {
+        const base = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 3.0, 3.2, 10), stoneMat);
+        base.position.set(sx, 1.6, 0);
+        const pillar = new THREE.Mesh(new THREE.CylinderGeometry(1.75, 2.1, 26, 12), metalRed);
+        pillar.position.set(sx, 14, 0);
+        g.add(base, pillar);
       }
-      const topBeam = new THREE.Mesh(new THREE.BoxGeometry(36, 3.4, 4), metalRed);
-      topBeam.position.y = 26;
-      const subBeam = new THREE.Mesh(new THREE.BoxGeometry(28, 2.4, 3), metalRed);
-      subBeam.position.y = 20;
-      g.add(topBeam, subBeam);
+      const topBeam = new THREE.Mesh(new THREE.BoxGeometry(38, 3.0, 4.2), metalRed);
+      topBeam.position.y = 27.5;
+      const capBeam = new THREE.Mesh(new THREE.BoxGeometry(40, 1.4, 4.8), kawaraMat);
+      capBeam.position.y = 29.4;
+      const subBeam = new THREE.Mesh(new THREE.BoxGeometry(30, 2.2, 2.8), metalRed);
+      subBeam.position.y = 21.2;
+      const tablet = new THREE.Mesh(new THREE.BoxGeometry(3.8, 5.2, 1.2), woodMat);
+      tablet.position.y = 24.4;
+      g.add(topBeam, capBeam, subBeam, tablet);
+
+      // 5-Story Pagoda (core wooden tiers + narrowing kawara roofs + golden sorin spire)
+      const pagoda = new THREE.Group();
+      pagoda.position.set(30, 0, -18);
+      const pBase = new THREE.Mesh(new THREE.BoxGeometry(24, 3.2, 24), stoneMat);
+      pBase.position.y = 1.6;
+      pagoda.add(pBase);
       for (let i = 0; i < 5; i++) {
-        const w = 18 - i * 2.4;
-        const roof = new THREE.Mesh(new THREE.ConeGeometry(w, 6, 4), stoneMat);
+        const coreW = 14 - i * 1.9;
+        const roofW = 17.5 - i * 2.1;
+        const yBase = 6.5 + i * 10.6;
+        const core = new THREE.Mesh(new THREE.BoxGeometry(coreW, 6.2, coreW), i === 0 ? metalRed : woodMat);
+        core.position.y = yBase;
+        const band = new THREE.Mesh(new THREE.BoxGeometry(coreW + 0.3, 1.0, coreW + 0.3), glowAmberMat);
+        band.position.y = yBase;
+        const roof = new THREE.Mesh(new THREE.ConeGeometry(roofW, 5.2, 4), kawaraMat);
         roof.rotation.y = Math.PI / 4;
-        roof.position.set(28, 12 + i * 11, -18);
-        g.add(roof);
+        roof.position.y = yBase + 4.8;
+        pagoda.add(core, band, roof);
       }
+      const sorin = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 1.15, 16, 8), goldMat);
+      sorin.position.y = 66;
+      pagoda.add(sorin);
+      g.add(pagoda);
+
+      // Small vermilion arched bridge & low machiya silhouette
+      const brArch = new THREE.Mesh(new THREE.TorusGeometry(9, 1.1, 6, 16, Math.PI), metalRed);
+      brArch.position.set(-28, 0.4, 8);
+      const machiya = new THREE.Mesh(new THREE.BoxGeometry(16, 7.5, 9), woodMat);
+      machiya.position.set(-28, 3.75, -14);
+      const machiyaRoof = new THREE.Mesh(new THREE.ConeGeometry(12.5, 4.2, 4), kawaraMat);
+      machiyaRoof.rotation.y = Math.PI / 4;
+      machiyaRoof.scale.set(1.2, 1, 0.72);
+      machiyaRoof.position.set(-28, 9.2, -14);
+      g.add(brArch, machiya, machiyaRoof);
       break;
     }
     case 'taipei_101': {
@@ -1372,52 +1573,90 @@ export function buildCityLandmark(
       break;
     }
     case 'eiffel_arc': {
-      // Eiffel Tower (4 sloped iron legs + 2 decks + spire)
-      const ironMat = new THREE.MeshStandardMaterial({ color: 0x8b6f4e, roughness: 0.78, metalness: 0.2 });
+      // Upgraded Eiffel Tower (4 tapered curved legs + lower portal arch + lattice bands + sparkling decks)
+      const ironMat = new THREE.MeshStandardMaterial({
+        color: isNight ? 0xc09b63 : 0x8b6f4e,
+        roughness: 0.68,
+        metalness: 0.28,
+        emissive: new THREE.Color(isNight ? '#8c6220' : '#000000'),
+        emissiveIntensity: isNight ? 0.52 : 0,
+      });
+      const basePlaza = new THREE.Mesh(new THREE.BoxGeometry(34, 1.8, 34), stoneMat);
+      basePlaza.position.y = 0.9;
+      g.add(basePlaza);
       for (const [lx, lz] of [[-12, -12], [12, -12], [12, 12], [-12, 12]]) {
-        const leg = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 4.0, 38, 4), ironMat);
-        leg.position.set(lx * 0.62, 18, lz * 0.62);
-        leg.rotation.z = lx > 0 ? 0.22 : -0.22;
-        leg.rotation.x = lz > 0 ? -0.22 : 0.22;
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 4.2, 40, 4), ironMat);
+        leg.position.set(lx * 0.62, 19, lz * 0.62);
+        leg.rotation.z = lx > 0 ? 0.23 : -0.23;
+        leg.rotation.x = lz > 0 ? -0.23 : 0.23;
         g.add(leg);
       }
-      const eDeck1 = new THREE.Mesh(new THREE.BoxGeometry(22, 3.6, 22), ironMat);
-      eDeck1.position.y = 35;
-      const midShaft = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 8.8, 34, 4), ironMat);
-      midShaft.position.y = 53;
-      const eDeck2 = new THREE.Mesh(new THREE.BoxGeometry(11, 2.8, 11), ironMat);
-      eDeck2.position.y = 70;
-      const eSpire = new THREE.Mesh(new THREE.ConeGeometry(4.2, 32, 4), ironMat);
-      eSpire.position.y = 87;
-      g.add(eDeck1, midShaft, eDeck2, eSpire);
+      // Signature lower curved portal arches between legs
+      for (const rotY of [0, Math.PI / 2]) {
+        const portal = new THREE.Mesh(new THREE.TorusGeometry(9.2, 1.15, 6, 16, Math.PI), ironMat);
+        portal.position.y = 8;
+        portal.rotation.y = rotY;
+        portal.position.z = rotY === 0 ? 9.5 : 0;
+        portal.position.x = rotY === 0 ? 0 : 9.5;
+        const pMirror = portal.clone();
+        if (rotY === 0) pMirror.position.z = -9.5;
+        else pMirror.position.x = -9.5;
+        g.add(portal, pMirror);
+      }
+      const eDeck1 = new THREE.Mesh(new THREE.BoxGeometry(23, 3.8, 23), ironMat);
+      eDeck1.position.y = 36;
+      const eDeck1Glow = new THREE.Mesh(new THREE.BoxGeometry(23.5, 1.4, 23.5), glowAmberMat);
+      eDeck1Glow.position.y = 36.2;
+      const midShaft = new THREE.Mesh(new THREE.CylinderGeometry(4.0, 9.0, 35, 4), ironMat);
+      midShaft.position.y = 54;
+      const midBand = new THREE.Mesh(new THREE.BoxGeometry(13.5, 1.5, 13.5), ironMat);
+      midBand.position.y = 52;
+      const eDeck2 = new THREE.Mesh(new THREE.BoxGeometry(11.5, 3.0, 11.5), ironMat);
+      eDeck2.position.y = 71;
+      const eDeck2Glow = new THREE.Mesh(new THREE.BoxGeometry(11.9, 1.2, 11.9), glowAmberMat);
+      eDeck2Glow.position.y = 71.2;
+      const eSpire = new THREE.Mesh(new THREE.ConeGeometry(4.2, 34, 4), ironMat);
+      eSpire.position.y = 89;
+      const eLight = new THREE.Mesh(new THREE.SphereGeometry(1.5, 8, 8), glowAmberMat);
+      eLight.position.y = 107;
+      g.add(eDeck1, eDeck1Glow, midShaft, midBand, eDeck2, eDeck2Glow, eSpire, eLight);
 
-      // Arc de Triomphe nearby
+      // Arc de Triomphe with true carved open central archway + curved inner vault + relief crown
       const arcGroup = new THREE.Group();
-      arcGroup.position.set(48, 0, 12);
-      const pL = new THREE.Mesh(new THREE.BoxGeometry(10, 26, 14), stoneMat);
-      pL.position.set(-10, 13, 0);
+      arcGroup.position.set(50, 0, 10);
+      const pL = new THREE.Mesh(new THREE.BoxGeometry(10.5, 24, 15), stoneMat);
+      pL.position.set(-10.5, 12, 0);
       const pR = pL.clone();
-      pR.position.x = 10;
-      const attic = new THREE.Mesh(new THREE.BoxGeometry(32, 10, 15), stoneMat);
-      attic.position.y = 28;
-      const frieze = new THREE.Mesh(new THREE.BoxGeometry(33.5, 2.2, 16.2), goldMat);
-      frieze.position.y = 33.2;
-      arcGroup.add(pL, pR, attic, frieze);
+      pR.position.x = 10.5;
+      const innerVault = new THREE.Mesh(new THREE.TorusGeometry(6.2, 1.8, 8, 18, Math.PI), stoneMat);
+      innerVault.position.set(0, 15.8, 0);
+      innerVault.scale.set(1, 1.1, 3.6);
+      const attic = new THREE.Mesh(new THREE.BoxGeometry(33, 9.5, 15.4), stoneMat);
+      attic.position.y = 28.5;
+      const cornice = new THREE.Mesh(new THREE.BoxGeometry(35.2, 2.0, 16.8), stoneMat);
+      cornice.position.y = 33.6;
+      const frieze = new THREE.Mesh(new THREE.BoxGeometry(34.0, 1.8, 16.0), goldMat);
+      frieze.position.y = 25.0;
+      const flame = new THREE.Mesh(
+        new THREE.ConeGeometry(0.9, 2.4, 8),
+        new THREE.MeshBasicMaterial({ color: 0xfbbf24 })
+      );
+      flame.position.y = 1.4;
+      arcGroup.add(pL, pR, innerVault, attic, cornice, frieze, flame);
       g.add(arcGroup);
       break;
     }
     case 'big_ben': {
-      // Westminster base + Elizabeth Tower + 4 glowing clocks + Gothic spire
       const westBase = new THREE.Mesh(new THREE.BoxGeometry(38, 14, 16), stoneMat);
       westBase.position.set(-16, 7, 0);
       const shaft = new THREE.Mesh(new THREE.BoxGeometry(13, 62, 13), stoneMat);
       shaft.position.y = 31;
       const belfry = new THREE.Mesh(new THREE.BoxGeometry(15, 11, 15), stoneMat);
       belfry.position.y = 58;
-      const clockFace = new THREE.Mesh(new THREE.CylinderGeometry(4.6, 4.6, 15.6, 20), new THREE.MeshBasicMaterial({ color: 0xfef3c7 }));
+      const clockFace = new THREE.Mesh(new THREE.CylinderGeometry(4.6, 4.6, 15.6, 20), glowAmberMat);
       clockFace.rotation.x = Math.PI / 2;
       clockFace.position.y = 58;
-      const clockSide = new THREE.Mesh(new THREE.CylinderGeometry(4.6, 4.6, 15.6, 20), new THREE.MeshBasicMaterial({ color: 0xfef3c7 }));
+      const clockSide = new THREE.Mesh(new THREE.CylinderGeometry(4.6, 4.6, 15.6, 20), glowAmberMat);
       clockSide.rotation.z = Math.PI / 2;
       clockSide.position.y = 58;
       const roof = new THREE.Mesh(new THREE.ConeGeometry(11, 24, 4), new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.72 }));
@@ -1429,20 +1668,60 @@ export function buildCityLandmark(
       break;
     }
     case 'empire_grid': {
-      // Authentic Art Deco stepped Empire State Building!
-      const tier1 = new THREE.Mesh(new THREE.BoxGeometry(38, 22, 26), stoneMat);
+      // Upgraded Art Deco stepped Empire State Building with lit window canvas texture
+      const nyWinTex = createLandmarkWindowTexture('#cfd6df', timeOfDay, '#fef08a');
+      texturesOut?.push(nyWinTex);
+      const empireMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: nyWinTex,
+        emissiveMap: isNight || isSunset ? nyWinTex : undefined,
+        emissive: new THREE.Color(isNight || isSunset ? '#ffffff' : '#000000'),
+        emissiveIntensity: isNight ? 0.65 : isSunset ? 0.25 : 0,
+        roughness: 0.68,
+        metalness: 0.14,
+      });
+      const tier1 = new THREE.Mesh(new THREE.BoxGeometry(38, 22, 26), empireMat);
       tier1.position.y = 11;
-      const tier2 = new THREE.Mesh(new THREE.BoxGeometry(28, 34, 20), stoneMat);
+      const tier2 = new THREE.Mesh(new THREE.BoxGeometry(28, 34, 20), empireMat);
       tier2.position.y = 38;
-      const tier3 = new THREE.Mesh(new THREE.BoxGeometry(18, 32, 14), stoneMat);
+      const tier3 = new THREE.Mesh(new THREE.BoxGeometry(19, 32, 14), empireMat);
       tier3.position.y = 71;
-      const tier4 = new THREE.Mesh(new THREE.BoxGeometry(12, 14, 10), stoneMat);
+      const tier4 = new THREE.Mesh(new THREE.BoxGeometry(12.5, 14, 10.5), empireMat);
       tier4.position.y = 94;
-      const mast = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 4.2, 18, 10), whiteMat);
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 4.4, 18, 12), whiteMat);
       mast.position.y = 110;
-      const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.8, 16, 6), whiteMat);
-      antenna.position.y = 127;
-      g.add(tier1, tier2, tier3, tier4, mast, antenna);
+      const mastGlow = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 3.6, 4.2, 12), glowAmberMat);
+      mastGlow.position.y = 104;
+      const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.85, 18, 8), whiteMat);
+      antenna.position.y = 128;
+      g.add(tier1, tier2, tier3, tier4, mast, mastGlow, antenna);
+
+      // Statue of Liberty standing proudly beside the skyline!
+      const liberty = new THREE.Group();
+      liberty.position.set(-40, 0, 14);
+      const copperMat = new THREE.MeshStandardMaterial({ color: 0x6ee7b7, roughness: 0.58, metalness: 0.2 });
+      const pedBase = new THREE.Mesh(new THREE.BoxGeometry(16, 10, 16), stoneMat);
+      pedBase.position.y = 5;
+      const pedTop = new THREE.Mesh(new THREE.BoxGeometry(11, 14, 11), stoneMat);
+      pedTop.position.y = 17;
+      const robe = new THREE.Mesh(new THREE.CylinderGeometry(2.8, 4.6, 22, 10), copperMat);
+      robe.position.y = 35;
+      const head = new THREE.Mesh(new THREE.SphereGeometry(2.1, 12, 12), copperMat);
+      head.position.y = 48;
+      const crown = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 2.2, 1.2, 7), copperMat);
+      crown.position.y = 49.6;
+      const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 1.0, 12, 8), copperMat);
+      arm.position.set(3.2, 48, 0);
+      arm.rotation.z = -0.32;
+      const torchCup = new THREE.Mesh(new THREE.ConeGeometry(1.4, 2.6, 8), goldMat);
+      torchCup.position.set(5.2, 54, 0);
+      const torchFlame = new THREE.Mesh(
+        new THREE.SphereGeometry(1.3, 10, 10),
+        new THREE.MeshBasicMaterial({ color: 0xfde047 })
+      );
+      torchFlame.position.set(5.2, 56, 0);
+      liberty.add(pedBase, pedTop, robe, head, crown, arm, torchCup, torchFlame);
+      g.add(liberty);
       break;
     }
     case 'colosseum': {
@@ -1687,22 +1966,36 @@ export function buildCityLandmark(
       break;
     }
     case 'osaka_castle': {
-      const moatWall = new THREE.Mesh(new THREE.CylinderGeometry(30, 34, 14, 4), stoneMat);
+      // Upgraded Osaka Castle keep: moat + battered ishigaki stone + 5-tier plaster/rokusho keep + twin golden shachihoko
+      const moat = new THREE.Mesh(
+        new THREE.BoxGeometry(82, 0.9, 82),
+        new THREE.MeshStandardMaterial({ color: isNight ? 0x1e3a5f : 0x3b82a8, roughness: 0.25, metalness: 0.14 })
+      );
+      moat.position.y = 0.2;
+      const moatWall = new THREE.Mesh(new THREE.CylinderGeometry(28, 35, 14, 4), stoneMat);
       moatWall.rotation.y = Math.PI / 4;
-      moatWall.position.y = 7;
-      g.add(moatWall);
-      for (let i = 0; i < 4; i++) {
-        const w = 22 - i * 4.2;
-        const body = new THREE.Mesh(new THREE.BoxGeometry(w, 8.5, w), whiteMat);
-        body.position.y = 18 + i * 9.5;
-        const roof = new THREE.Mesh(new THREE.ConeGeometry(w * 0.9, 5.2, 4), roofGreenMat);
+      moatWall.position.y = 7.2;
+      g.add(moat, moatWall);
+      for (let i = 0; i < 5; i++) {
+        const w = 23 - i * 3.4;
+        const body = new THREE.Mesh(new THREE.BoxGeometry(w, 7.6, w), whiteMat);
+        body.position.y = 17.5 + i * 8.2;
+        const goldBand = new THREE.Mesh(new THREE.BoxGeometry(w + 0.35, 0.9, w + 0.35), i === 4 ? goldMat : glowAmberMat);
+        goldBand.position.y = 17.8 + i * 8.2;
+        const roof = new THREE.Mesh(new THREE.ConeGeometry(w * 0.92, 4.8, 4), roofGreenMat);
         roof.rotation.y = Math.PI / 4;
-        roof.position.y = 23.5 + i * 9.5;
-        g.add(body, roof);
+        roof.position.y = 22.4 + i * 8.2;
+        g.add(body, goldBand, roof);
       }
-      const shachi = new THREE.Mesh(new THREE.BoxGeometry(4.4, 3.2, 1.4), goldMat);
-      shachi.position.y = 56.5;
-      g.add(shachi);
+      for (const sx of [-2.4, 2.4]) {
+        const shachi = new THREE.Mesh(new THREE.ConeGeometry(1.1, 3.6, 6), goldMat);
+        shachi.position.set(sx, 59.5, 0);
+        g.add(shachi);
+      }
+      // Small vermilion arched moat bridge
+      const oBridge = new THREE.Mesh(new THREE.TorusGeometry(9.5, 1.15, 6, 16, Math.PI), metalRed);
+      oBridge.position.set(0, 0.6, 36);
+      g.add(oBridge);
       break;
     }
     case 'harbour_bridge': {
@@ -2096,6 +2389,7 @@ export function buildTrackWorldMesh(
   );
 
   for (const side of [-1, 1]) {
+    // Zero-overshoot exact piecewise linear guardrail locked cleanly outside every curb vertex
     const railPts = track.points.map(
       (p, i) =>
         new THREE.Vector3(
@@ -2104,8 +2398,11 @@ export function buildTrackWorldMesh(
           p.z + track.normals[i].z * side * (railOffset + 0.02)
         )
     );
-    const rCurve = new THREE.CatmullRomCurve3(railPts, true, 'centripetal', 0.2);
-    group.add(new THREE.Mesh(trackGeo(new THREE.TubeGeometry(rCurve, n * 2, 0.11, 5, true)), railMat));
+    const railPath = new THREE.CurvePath<THREE.Vector3>();
+    for (let i = 0; i < railPts.length; i++) {
+      railPath.add(new THREE.LineCurve3(railPts[i], railPts[(i + 1) % railPts.length]));
+    }
+    group.add(new THREE.Mesh(trackGeo(new THREE.TubeGeometry(railPath, n * 2, 0.11, 5, true)), railMat));
   }
 
   // Curve warning arrow signs before sharp turns
@@ -2298,15 +2595,15 @@ export function buildTrackWorldMesh(
     const tex = createFacadeTexture(course.archStyle, kind, timeOfDay, tint, pal.accentColor, pal);
     textures.push(tex);
     const matParams: THREE.MeshStandardMaterialParameters = {
-      color: timeOfDay === 'night' ? 0xffffff : 0xdce2e8,
+      color: timeOfDay === 'night' ? 0xd8dee6 : 0xcbd5e1,
       map: tex,
-      metalness: 0.04,
-      roughness: 0.92,
+      metalness: 0.03,
+      roughness: 0.94,
     };
     if (timeOfDay === 'night') {
       matParams.emissiveMap = tex;
-      matParams.emissive = new THREE.Color(0xffffff);
-      matParams.emissiveIntensity = 0.46;
+      matParams.emissive = new THREE.Color(0xe2e8f0);
+      matParams.emissiveIntensity = 0.26;
     }
     const m = trackMat(new THREE.MeshStandardMaterial(matParams));
     facadeCache.set(key, m);
@@ -2500,17 +2797,17 @@ export function buildTrackWorldMesh(
     for (const anc of anchors) {
       let lm: THREE.Group;
       if (anc.kind === 'tokyo_station') {
-        lm = buildTokyoStationModel();
+        lm = buildTokyoStationModel(timeOfDay, maxAniso, textures);
         lm.position.set(anc.x, anc.y, anc.z);
         lm.rotation.y = anc.rotationY;
         lm.scale.setScalar(anc.scale);
       } else if (anc.kind === 'imperial_palace') {
-        lm = buildImperialPalaceModel();
+        lm = buildImperialPalaceModel(timeOfDay, maxAniso, textures);
         lm.position.set(anc.x, anc.y, anc.z);
         lm.rotation.y = anc.rotationY;
         lm.scale.setScalar(anc.scale);
       } else {
-        lm = buildCityLandmark(city, anc.x, anc.z, anc.y, course.landmarkKind, pal.accentColor);
+        lm = buildCityLandmark(city, anc.x, anc.z, anc.y, course.landmarkKind, pal.accentColor, timeOfDay, maxAniso, textures);
         lm.rotation.y = anc.rotationY;
         lm.scale.setScalar(anc.scale);
       }
@@ -2519,7 +2816,7 @@ export function buildTrackWorldMesh(
   } else {
     const cx = (track.bounds.minX + track.bounds.maxX) * 0.5;
     const cz = (track.bounds.minZ + track.bounds.maxZ) * 0.5;
-    group.add(buildCityLandmark(city, cx, cz, -0.35, course.landmarkKind, pal.accentColor));
+    group.add(buildCityLandmark(city, cx, cz, -0.35, course.landmarkKind, pal.accentColor, timeOfDay, maxAniso, textures));
   }
 
   return {

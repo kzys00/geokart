@@ -470,6 +470,8 @@ export interface RaceHudState {
   lap: number;
   totalLaps: number;
   finalLapBannerTimer: number;
+  lapBannerTimer?: number;
+  lapBannerText?: string;
   coins: number;
   speedKmh: number;
   itemSlot1: ItemType | null;

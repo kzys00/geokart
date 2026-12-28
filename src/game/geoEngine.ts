@@ -56,7 +56,7 @@ export function isTrackSelfSafe(
     arcLen[i + 1] = arcLen[i] + Math.hypot(b.x - a.x, b.z - a.z);
   }
   const totalLen = arcLen[n];
-  const minArcSep = Math.max(95, roadHalfWidth * 9.5); // ~100m along loop
+  const minArcSep = Math.max(58, roadHalfWidth * 5.2); // ~58m along loop catches U-turn double-backs
 
   const ccw = (ax: number, az: number, bx: number, bz: number, cx: number, cz: number) =>
     (cz - az) * (bx - ax) > (bz - az) * (cx - ax);
@@ -76,11 +76,11 @@ export function isTrackSelfSafe(
   for (let i = 0; i < n; i++) {
     const a = points[i];
     const b = points[(i + 1) % n];
-    for (let j = i + 4; j < n; j++) {
+    for (let j = i + 3; j < n; j++) {
       // Skip close loop-wrap neighbors
       const arcDiff = Math.abs(arcLen[j] - arcLen[i]);
       const circArc = Math.min(arcDiff, totalLen - arcDiff);
-      if (circArc < 38) continue;
+      if (circArc < 30) continue;
 
       const c = points[j];
       const d = points[(j + 1) % n];
@@ -107,9 +107,33 @@ export function isTrackSelfSafe(
     const k = Math.abs(curvatures[i]);
     if (k > maxAbsCurv) maxAbsCurv = k;
   }
-  const minTurnRadius = maxAbsCurv > 1e-6 ? 1 / maxAbsCurv : Infinity;
-  // Inner curb sits at roadHalfWidth + 0.94m -> keep radius strictly larger so guardrails never fold
-  const minSafeRadius = roadHalfWidth + 4.5; // 15.0m
+
+  // Also check true local turn radius directly from point tangents at k=1 and k=2
+  // so atan2 <= PI over wide spacing can never disguise a tight 180-degree hairpin
+  let minLocalRadius = Infinity;
+  for (let i = 0; i < n; i++) {
+    const pPrev = points[(i - 1 + n) % n];
+    const pCurr = points[i];
+    const pNext = points[(i + 1) % n];
+    const ax = pCurr.x - pPrev.x;
+    const az = pCurr.z - pPrev.z;
+    const bx = pNext.x - pCurr.x;
+    const bz = pNext.z - pCurr.z;
+    const la = Math.hypot(ax, az);
+    const lb = Math.hypot(bx, bz);
+    if (la > 0.5 && lb > 0.5) {
+      const ang = Math.abs(Math.atan2(ax * bz - az * bx, ax * bx + az * bz));
+      if (ang > 1e-4) {
+        const localR = ((la + lb) * 0.5) / ang;
+        if (localR < minLocalRadius) minLocalRadius = localR;
+      }
+    }
+  }
+
+  const curvRadius = maxAbsCurv > 1e-6 ? 1 / maxAbsCurv : Infinity;
+  const minTurnRadius = Math.min(curvRadius, minLocalRadius);
+  // Inner curb sits at roadHalfWidth + 0.85m, rail at +1.12m -> keep radius strictly larger
+  const minSafeRadius = roadHalfWidth + 6.0; // 16.5m
 
   const safe = crossings === 0 && minNonAdjDist >= minSafeGap && minTurnRadius >= minSafeRadius;
   return { safe, crossings, minNonAdjDist, minTurnRadius };

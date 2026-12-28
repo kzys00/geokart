@@ -57,6 +57,8 @@ const INITIAL_HUD: RaceHudState = {
   lap: 1,
   totalLaps: 3,
   finalLapBannerTimer: 0,
+  lapBannerTimer: 0,
+  lapBannerText: '',
   coins: 0,
   speedKmh: 0,
   itemSlot1: null,
